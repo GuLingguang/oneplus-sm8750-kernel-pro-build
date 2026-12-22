@@ -1,492 +1,126 @@
-# OnePlus Ace 6 Kernel Builder
+# OnePlus Ace 6 内核构建与验证
 
-> **English** | [中文（简体）](README_zh.md)
+项目状态更新于 **2026-11-28**。目标设备是 OnePlus Ace 6（`PLQ110 / ktm`，SM8750），内核系列为 6.6。仓库通过 profile 和源码锁复现内核构建，并把 AK3 产物绑定到具体的真机验收记录。
 
-> OnePlus Ace 6 (ktm, SM8750) custom kernel builder — configurable GitHub Actions build with ReSukiSU + SUSFS + Droidspaces + Re:Kernel support, verified on Project Infinity X (Android 16).
+**候选内核 `d19be24` 的最小版、ReSukiSU + SUSFS 版与全功能 main-release-compat 版均已完成本地构建。** 全功能版通过了当前 ROM 模块的静态 ABI 对照，且使用与现用 boot 基线相同的 DER 模块签名证书。尚未刷写或真机启动。
 
-![GitHub Release](https://img.shields.io/github/v/release/GuLingguang/oneplus-sm8750-kernel-pro-build)
-![GitHub License](https://img.shields.io/github/license/GuLingguang/oneplus-sm8750-kernel-pro-build)
-![Build](https://img.shields.io/github/actions/workflow/status/GuLingguang/oneplus-sm8750-kernel-pro-build/build.yml?label=build&logo=githubactions)
-![Drift check](https://img.shields.io/github/actions/workflow/status/GuLingguang/oneplus-sm8750-kernel-pro-build/upstream-check.yml?label=drift%20check)
-![Clean ccache](https://img.shields.io/github/actions/workflow/status/GuLingguang/oneplus-sm8750-kernel-pro-build/clean-ccache.yml?label=clean-ccache)
+> **当前处于重构与验收阶段，暂缓刷写 workflow 产物。** 历史启动证据来自一台运行 Project Infinity X（Android 16）的 Ace 6，覆盖归档记录中的具体构建包。发布验收待完成。
 
----
+## 当前基线与证据
 
-## Table of Contents
+| 项目 | 已核实结果 |
+| --- | --- |
+| Git 分支 | 本轮研究基于 `refactor/ace6-profile-build` 的 `090d10f`。核对时远端同名分支也在该提交 |
+| 本地仓库检查 | `python3 scripts/ci.py` 通过。79 个单测覆盖 profile、构建、漂移和设备采集逻辑 |
+| 构建与包身份 | 九套默认 profile 的本地 AK3 ZIP 与包内 Image 均匹配各自 manifest。九个 ZIP 的 SHA-256 也与历史跨主机构建记录一致 |
+| 远端构建 | 9 月全量运行的九个编译任务通过，候选上游的漂移任务单独失败 |
+| 真机 | 9 月 6 日 ReSukiSU + SUSFS 的启动、root 和短时采样通过。9 月 7 日全功能兼容版有单独的启动后检查。两次均为部分验收 |
 
-- [Overview](#overview)
-- [Repository at a glance](#repository-at-a-glance)
-- [Flashing disclaimer](#flashing-disclaimer)
-- [Platform compatibility](#platform-compatibility)
-- [Verified evidence](#verified-evidence)
-- [On-device screenshots](#on-device-screenshots)
-- [Features](#features)
-- [Feature details](#feature-details)
-- [How to use](#how-to-use)
-- [Artifacts & releases](#artifacts--releases)
-- [Adaptations](#adaptations)
-- [Reproducibility](#reproducibility)
-- [Local build](#local-build)
-- [Repository layout](#repository-layout)
-- [Customizations](docs/CUSTOMIZATIONS.md)
-- [Roadmap & help wanted](#roadmap--help-wanted)
-- [Credits](#credits)
-- [License](#license)
+[T25 构建对照记录](archive/docs/evidence/t25-reproducibility-and-cross-host-20260919.json) · [全量 CI 运行](https://github.com/GuLingguang/oneplus-sm8750-kernel-pro-build/actions/runs/35448366308) · [9 月 6 日验收](archive/docs/evidence/t26-runtime.json) · [9 月 7 日验收](archive/docs/evidence/main-release-device-20260907.json)
 
----
+远端 `main` 在核对时为 `a7f6772`。它和重构分支的共同基点是 `84a8903`。重构分支独有设备验收的 AK3 身份校验，`main` 独有两条 README 提交。 [分支比较](https://github.com/GuLingguang/oneplus-sm8750-kernel-pro-build/compare/090d10f2b5a9bad6d915f3331db9bfdd0a1ff290...a7f6772fb4f1878aff7eb305764225162f8e27af)
 
-## Overview
+## 上游同步评估
 
-Builds a custom kernel for the **SM8750 (Snapdragon 8 Elite) platform** — the **OnePlus Ace 6** (codename `ktm`), running **Project Infinity X** (LineageOS-based, Android 16, kernel 6.6.142).
+| 源 | 当前锁定 | 2026-11-28 观察到的端点 | 同步时要核对的部分 |
+| --- | --- | --- | --- |
+| 内核 | `cb967c26c2c5` | `d19be24e86e1` | 分支已分叉。旧侧独有 1 个提交，新侧独有 209 个。核对配置与厂商模块加载 |
+| 厂商模块 | `7d5d39a539dd` | `dd029b684984` | 分支已分叉。旧侧独有 18 个提交，新侧独有 36 个 |
+| 设备树 | `ebb25e3526ad` | `2f46fad8ad30` | 有 55 个差异路径，涉及显示、相机和充电 |
+| ReSukiSU | `9d0ff6aea9e2` | `99ff0a27ca54` | 旧地址跳转到 BakaSU。Kbuild 和 hook 实现有改动 |
+| SUSFS | `937215cb3a1b` | `f98f08223bbf` | 主集成补丁和源码均变化。仓库当前构建使用内置快照 |
+| EVDI | `d3b85f3251be` | `f091d8ad8537` | 端点比锁定快照多一个提交，修改 `evdi_lindroid_drv.c` |
 
-> **Naming note**: the overseas "OnePlus 15R" is the **Ace 6T** — a *different* device. This kernel targets the Ace 6 (`ktm`) only; do not flash it on a 15R / Ace 6T.
+上述旧 SHA 都能在空 Git 仓库按提交取得。内核与厂商模块用 `--filter=tree:0` 确认提交对象可达，完整源码冷下载仍待复核。
 
-> **Test coverage**: only Project Infinity X has been tested. No compatibility claim is made for ColorOS/OxygenOS or for ROMs without device verification. See the [disclaimer](#flashing-disclaimer).
+候选内核的 193 个差异路径里，有两个文件与现有补丁目标重叠。上游提交 `d645d30475a9` 已经包含 `certs/extract-cert.c` 的证书修复。在临时快照中略过该补丁后，九套默认 profile 的剩余步骤全部通过。Re:Kernel 在 `kernel/signal.c` 的补丁也按顺序通过。9 月全量组合的四条可选补丁与 38 个文件复制步骤同样通过，其中 LZ4 在旧基线和候选上都需要构建器允许的 fuzz。重放使用原锁定的功能源。
 
-> **Repository scope**: CI fetches the kernel source from upstream `lineage-23.2` for each build. This repository stores the reviewed delta: patches, additional kernel sources, profiles, workflows and build rules. AK3 ZIPs remain local or CI candidates until the publication gate is satisfied.
+## 候选内核的本地构建
 
-Features are exposed as independent GitHub Actions inputs. Profile validation rejects only combinations with an explicit source or runtime conflict.
+两次构建都使用 Clang r563880c 和 pahole v1.32，只在隔离副本的两份锁中更新内核提交，并移除上游已有的证书补丁。厂商模块、设备树、ReSukiSU 和 SUSFS 沿用原锁定提交。
 
-The kernel is built from the **official Ace6 kernel source** (lineage-23.2 branch) with **official prebuilt vendor modules** (from the ROM's vendor_dlkm). The current build path has these properties:
+| 组合 | 本地 AK3 产物 | ZIP SHA-256 |
+| --- | --- | --- |
+| 最小版 | `out/ace6-d19be24-20261128/minimal/Kernel-Ace6-Lingguang-20260920.zip` | `d654e796bf4661ba1cba090fd6443ad7057afdf7780be6b53b0e45524c03afff` |
+| ReSukiSU + SUSFS | `out/ace6-d19be24-20261128/resukisu-susfs/Kernel-Ace6-Lingguang-ksu35115-20260920.zip` | `e80e5285e76b03f1237b15324b255736278f903909b6ead7c1c7de2142e23d07` |
 
-- The module tree is not rebuilt; UFS, GPU and related modules come from the ROM
-- The device accepts the **commit-based kernel version string** produced by the current build path. An earlier vermagic workaround is not part of the current build (see [Verified evidence](#verified-evidence)).
+两套 `olddefconfig` 结果均保留 `CONFIG_MODVERSIONS=y`、SHA-256 模块签名和原签名证书。新增的 SHA-1 和 SHA-224 选项为关闭状态。组合版实编版本号为 ReSukiSU `35115`，包内 `CONFIG_KSU=y` 和 `CONFIG_KSU_SUSFS=y`。
 
-## Repository at a glance
+首轮最小编译使用默认 OpenSSL 4.1.0，在宿主证书工具 `extract-cert` 链接时缺少 `ENGINE_*` 符号。将构建进程的 `PKG_CONFIG_PATH` 指向 `/usr/lib/openssl-3/pkgconfig` 后，两个构建都使用本机已有的 OpenSSL 3.5.9。两次生成的 DER 证书均与原证书一致。
 
-| | What |
-|---|---|
-| **9 feature patches** | Independent adaptations against the lineage-23.2 tree |
-| **extra kernel sources** | SUSFS, EVDI, LZ4/LZ4KD/zstd, NTSYNC and Baseband Guard sources |
-| **API adaptations** | SUSFS and Re:Kernel integrations are locked to the reviewed 6.6.142 source interfaces |
-| **CI design** | shared profile/build entry, locked toolchain and artifact manifests; repository and WebUI gates are separate |
-| **Verified on device** | ReSukiSU + SUSFS Inline boot/root/smoke/5-minute-soak evidence on one Ace 6; full feature acceptance is still incomplete |
-| **Maintenance** | no fork tree to keep in sync — locked deltas are applied on demand against upstream `lineage-23.2` |
+构建日志、候选锁、配置差异和逐项校验记录在本机的 `work/_tmp/ace6-d19be24-20261128/`。两套历史 AK3 和本轮全功能 AK3 均通过设备采集入口的 dry run。
 
----
+### 11 月 28 日全功能版
 
-## Flashing disclaimer
+| 项目 | 结果 |
+| --- | --- |
+| Profile | `ace6-main-release-compat-6.6` |
+| 内核 | `d19be24e86e1`，`6.6.142-4k-gd19be24e86e1+` |
+| Image SHA-256 | `41a12f84ce9688d2cd863126393e592c41dc45efe2faf4c5330db47f1a9550ea` |
+| AK3 ZIP | `out/ace6-d19be24-20261128/main-release-compat-6.6/Kernel-Ace6-Lingguang-ksu35115-20261128.zip` |
+| ZIP SHA-256 | `c4a44427129638e3c1320b440669d551a0c91e70944b760bd5da8b1b24786eae` |
+| Clang / pahole | AOSP Clang 21.0.0 r563880c / pahole v1.31（按锁定源码和 libbpf 提交隔离构建） |
+| 宿主 OpenSSL | 4.1.0；临时构建树只禁用不支持的 PKCS#11 ENGINE 分支，PEM 证书路径保持不变 |
 
-> [!WARNING]
-> This kernel was tested on **one device with one ROM**. Review the following information before flashing.
+与现用基线的 `.config` 对照只看到 LOCALVERSION、签名证书路径、关闭 SHA-1/SHA-224 签名选项以及 `RUST_IS_AVAILABLE=y` 四类差异；`CONFIG_MODVERSIONS=y` 和 SHA-256 模块签名保留。全功能候选的 DER 证书 SHA-256 为 `aa16f6445f985fd9fd2f5ec9670266c4cfcc09a2ac6f7dbce5214b394e73a146`，与当前活动 boot 基线完全一致。此前的 ReSukiSU + SUSFS 单独候选使用另一张证书，不作为本轮设备基线匹配候选。
 
-### Compatibility
-
-| ROM | Status |
-|---|---|
-| **Project Infinity X** (v3.12, Android 16) | Tested and working (OnePlus Ace 6 `ktm`) |
-| **LineageOS** (Ace6 builds) | Not tested; the kernel/modules/devicetrees follow the LineageOS tree, but device compatibility is unconfirmed |
-| **ColorOS / OxygenOS** | **Not supported** — vendor integration differs from the target ROM |
-| Anything else | Not assessed |
-
-### Before flashing
-
-1. **Back up the active boot partition** before flashing
-2. **This kernel writes to the `boot` partition only** — do not write other partitions; an incorrect partition operation can prevent the device from booting
-3. **The device must run a LineageOS-based ROM** (such as Infinity X); stock ColorOS/OxygenOS is outside the verified target
-4. This is a **community project** with no warranty or guaranteed support
-
-### Bootloop recovery
-
-- Restore the backed-up stock boot image
-- The stock `boot.img` is also extractable from the original ROM zip (`payload.bin`)
-
-> [!CAUTION]
-> **Only tested on Project Infinity X.** LineageOS and other ROMs are unverified. Back up the active boot partition and retain a recovery path before testing.
-
-## Platform compatibility
-
-### SM8750 platform
-
-This project targets the **SM8750 (Snapdragon 8 Elite) platform** — the kernel, modules, and devicetree sources are all stock lineage-23.2 trees for the platform. The short ROM compatibility table lives in the [disclaimer](#flashing-disclaimer); the detailed scope is:
-
-- The `lineage-23.2` SM8750 tree family is **shared across devices** — the same kernel/module/dtb trees underpin Ace6, other OnePlus SM8750 devices, and their LOS-based ROMs. What differs per device is the **vendor integration** (device-specific modules and firmware), so a kernel that boots one device may still refuse another.
-- **Other OnePlus SM8750 devices** (if they use this tree family): unverified; no compatibility claim is made.
-
-## Verified evidence
-
-Measured on **OnePlus Ace 6 (`ktm`), Project Infinity X / Android 16** during the T26 run on 2026-09-06 and the main-profile follow-up on 2026-09-07:
-
-| What | Evidence |
-|---|---|
-| **Kernel version** | `6.6.142-4k-g<12-digit-commit>` — real upstream commit in LOCALVERSION |
-| **Boot/root/runtime smoke** | ReSukiSU + SUSFS Inline boots on Ace 6 `PLQ110`; root ADB, Wi-Fi/LTE/display/touch/sensor smoke and a five-minute read-only soak passed |
-| **ReSukiSU** | v4.1.0 (build **35046**) — connects to KernelSU Manager |
-| **Main-profile zram** | `lz4kd` default; nine compressor backends registered; `/dev/block/sda13` is attached as the 1 GiB writeback backing for the 6 GiB zram; one manual writeback trigger returned `rc=0` |
-| **Module ownership** | `azram-backing` owns only the backing hand-off; Scene owns zram size/algorithm/swapon; ZramWritebackBoost owns writeback scheduling |
-| **Vendor read-only** | `/vendor`, `/vendor_dlkm`, `/odm`, `/system_dlkm` all EROFS; write attempts rejected |
-
-Remaining verification gaps:
-
-- **Re:Kernel** is source/build-capable but remains experimental because the NoActive userspace protocol and runtime gate are unverified; no release claim is made
-- **Droidspaces extend/EVDI** now has a source-locked build path; container lifecycle, display userspace and frame submission were not tested
-- **KPM/KPN** remains disabled and has not been exercised on a real device
-- **LineageOS** (official Ace6 builds) remains unverified; the test device runs Project Infinity X
-
-## On-device screenshots
-
-Taken on the same test device (OnePlus Ace 6 `ktm`, Project Infinity X v3.12). Click any thumbnail for the full-resolution image.
-
-<table>
-  <tr>
-    <td align="center"><a href="docs/screenshots/ksu_manager.png"><img src="docs/screenshots/ksu_manager.png" width="150" alt="ReSukiSU"></a></td>
-    <td align="center"><a href="docs/screenshots/susfs.png"><img src="docs/screenshots/susfs.png" width="150" alt="SuSFS"></a></td>
-    <td align="center"><a href="docs/screenshots/zram_all_algos.png"><img src="docs/screenshots/zram_all_algos.png" width="150" alt="Zram algorithms"></a></td>
-    <td align="center"><a href="docs/screenshots/zram_writeback.png"><img src="docs/screenshots/zram_writeback.png" width="150" alt="LZ4KD + writeback"></a></td>
-    <td align="center"><a href="docs/screenshots/droidspaces.png"><img src="docs/screenshots/droidspaces.png" width="150" alt="Droidspaces"></a></td>
-  </tr>
-  <tr>
-    <td align="center"><b>① ReSukiSU</b></td>
-    <td align="center"><b>② SuSFS</b></td>
-    <td align="center"><b>③ Zram algorithms</b></td>
-    <td align="center"><b>④ LZ4KD + writeback</b></td>
-    <td align="center"><b>⑤ Droidspaces</b></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="docs/screenshots/bbg_erofs.png"><img src="docs/screenshots/bbg_erofs.png" width="150" alt="Baseband Guard"></a></td>
-    <td align="center"><a href="docs/screenshots/network.png"><img src="docs/screenshots/network.png" width="150" alt="Better network"></a></td>
-    <td align="center"><a href="docs/screenshots/banner.png"><img src="docs/screenshots/banner.png" width="150" alt="Build tags"></a></td>
-    <td align="center"><a href="docs/screenshots/rekernel.png"><img src="docs/screenshots/rekernel.png" width="150" alt="Re:Kernel"></a></td>
-    <td align="center"><a href="docs/screenshots/bbr.png"><img src="docs/screenshots/bbr.png" width="150" alt="BBR"></a></td>
-  </tr>
-  <tr>
-    <td align="center"><b>⑥ Baseband Guard</b></td>
-    <td align="center"><b>⑦ Better network</b></td>
-    <td align="center"><b>⑧ Build tags</b></td>
-    <td align="center"><b>⑨ Re:Kernel</b></td>
-    <td align="center"><b>⑩ BBR</b></td>
-  </tr>
-</table>
+当前 ROM 的 589 个 vendor/system 模块文件全部解析成功；563 个已加载模块与归档匹配，另一个已加载的 `vpnhide_kmod` 已单独核验。没有发现全功能候选新增的模块符号 CRC 回归。对照当前基线的 16,766 个共享导出，候选有 3 个 CRC 变化（均在 XFRM）、0 个删除和 17 个新增；Oplus 606 个、Qualcomm 2,519 个 ABI 清单符号均保持一致。静态比较不等于启动和运行时验收。
 
-Still pending: **KPM/KPN** (not tested on device yet).
-
----
+稳定输出目录还保存了 build manifest、完整构建日志、toolchain 校验、设备只读复核、ROM 模块比较和 SHA256SUMS。Profile 的 `release_allowed` 仍为 false。
 
-## Features
-
-| Feature | Default | Description |
-|---|---|---|
-| **KernelSU** | `none` | ReSukiSU (built-in KSU) or none |
-| **SUSFS** | off | Enhanced mount/root hiding (needs KSU) |
-| **lz4 1.10 + zstd 1.5.7** | off | Compression performance (newer algorithms, ARM64 NEON) |
-| **LZ4KD** | off | Additional lz4 variant for zram |
-| **All zram algorithms** | off | Enable every zram compressor in `comp_algorithm`, including lz4hc and 842 for container/Droidspaces use |
-| **ZRAM writeback** | off | Write idle/incompressible zram pages to a backing device (needs runtime `backing_dev` config) |
-| **Droidspaces** | off | Lightweight Linux container support (standard/extend) |
-| **Baseband Guard** | off | Kernel-level anti-format protection |
-| **CVE patches** | off | GhostLock (CVE-2026-43499 + CVE-2026-53163) — upstream now ships both, patch removed |
-| **Better network** | off | ipset/iptables advanced network support |
-| **BBR** | off | TCP congestion control |
-| **KPM/KPN** | off | KernelPatch Next (independent kernel patch support) |
-| **Re:Kernel** | off | Freezer/NoActive binder notification hooks |
-| **Kernel suffix** | empty | Custom version suffix (e.g. `perf` → `6.6.142-4k-perf`) |
-| **Attribution** | on | Build tags (user/host/REPO_NAME/AK3) |
-| **Artifacts** | ak3 | `ak3` candidate zip; raw `Image` is local-only and `boot.img`/`all` are blocked |
-| 🕐 **Build time** | empty | Custom build timestamp (`KBUILD_BUILD_TIMESTAMP`). When empty it resolves to the locked kernel commit's committer date (UTC), so builds from one lock embed the same version string; an explicit value is used unchanged |
-| 💾 **Public ccache** | off | Upload build cache to Release for fast rebuilds |
-| 🔍 **ccache debug** | off | Upload ccache logs |
-
----
-
-## Feature details
-
-### KernelSU (ReSukiSU)
-
-- Clones [ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) (full history — version number = `30000 + commit count + 700`)
-- Applies the 7 mandatory manual hooks (execveat/stat/faccessat/sys_read/sys_reboot/input/setresuid)
-- Verified with version 35046 (`v4.1.0`)
-
-### SUSFS
-
-- From [simonpunk/susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) (`gki-android15-6.6` branch)
-- 25 main-tree files + 16 KernelSU-internal adaptation files
-- Includes all susfs features: sus_path, sus_mount, sus_kstat, uname spoofing, cmdline spoofing, open_redirect, sus_map, AVC log spoofing
-
-### Droidspaces
-
-- `standard`: containers + ntsync (NT synchronization primitives)
-- `extend`: + EVDI virtual display, virtual HCI, systemd-coredump
-- Kernel configs: PID_NS/USER_NS/SYSVIPC/DEVTMPFS/POSIX_MQUEUE/namespaces
-
-### Re:Kernel
-
-- **Source integration**: netlink server + binder hooks (reply/transaction/free_buffer_full) + signal hooks; the LKM route was not retained because the target tree does not expose the required hooks
-- All wrapped in `#ifdef CONFIG_REKERNEL` — no Re:Kernel code is compiled when disabled
-- Adapted for the `lineage-23.2` tree (6.6.142): `proc_ops` API, different `binder_alloc`/`signal.c` signatures
-
-> **Known limitation — NoActive allowlist**: Photo Picker (**Photos and videos** permission → **Allow limited access** mode) remains on an empty loading screen and the wallpaper cannot be changed when **Google Photos is not allowlisted** in NoActive. During deep sleep/freeze, suspended apps stop consuming binder transactions: media.module's call into Photos does not return, its binder pool stalls, and the picker queues indefinitely. `system_server` binder threads can also remain blocked on pending synchronous transactions to other frozen Google apps (GMS/Maps/Gmail/Chrome). Diagnose with `adb shell su -c "cat /dev/binderfs/binder_logs/transactions"`; inspect transactions with large `elapsed` values and resolve PIDs with `ps -A -o pid=,args=`. Add **Google Photos** and any required Google apps to the NoActive allowlist before testing.
-
-### Baseband Guard
-
-- From [cctv18/Baseband-guard](https://github.com/cctv18/Baseband-guard)
-- LSM-based anti-format protection (blocks writes to non-user partitions)
-
-### GhostLock (CVE-2026-43499 + CVE-2026-53163)
-
-Both vulnerabilities are now covered by upstream `lineage-23.2` itself:
-- **CVE-2026-43499**: rtmutex `remove_waiter` NULL guard — present in the locked upstream 6.6.142 tree (`scoped_guard`)
-- **CVE-2026-53163**: proxy cleanup `ret < 0` fix in `rtmutex_api.c` — merged upstream as `UPSTREAM: locking/rtmutex: Skip remove_waiter() when waiter is not enqueued` (pushed to `lineage-23.2` on 2026-08-18)
-
-The standalone `08_cve.patch` was therefore removed.
-
-### Compression
-
-- lz4 1.10 (new library structure, ARM64 NEON fast decompress)
-- zstd 1.5.7
-- LZ4KD (from [ShirkNeko/SukiSU_patch](https://github.com/ShirkNeko/SukiSU_patch)) — independent algorithm for zram
-
----
-
-## How to use
-
-### First fork (one-time setup)
-
-1. **Fork** this repository
-2. **Allow write permissions**: Settings → Actions → General → Workflow permissions → **Read and write** (required for Release uploads)
-3. Run the **Upload AOSP Clang Toolchain** workflow once. It packages the official toolchain (clang 21.0.0 r563880c, about 1.5 GB) in the fork's Release; the build downloads it there because no apt fallback is configured.
-4. Push a commit to the default branch to activate the weekly report-only upstream drift check
-
-### Build
-
-1. Go to **Actions** → **Build Ace6 Kernel** → **Run workflow**
-2. Select the required features, then click **Run workflow**
-3. Download the AK3 zip from the run **artifacts** (or Release if `release_enable` is on)
-4. The first build is cold; subsequent builds can reuse ccache. Build time depends on runner capacity and cache state.
-
-### Debug checks
-
-The **Debug build** workflow is manual and has three scopes:
-
-- `fast` runs the repository gate, every feature-input combination, all profile dry-runs, the upstream checker entrypoint, and the WebUI build. It downloads no kernel source.
-- `compile` builds three representative profiles with a compiler timeout and isolated evidence artifacts.
-- `full` builds all nine profiles currently allowed through build preflight and adds the report-only upstream drift check.
-
-The two standalone Droidspaces `extend` profiles now enter the full compile
-set. Their build path carries T11 runtime warnings; the fast job still checks
-that every profile dry-run completes. Build jobs run at most two profiles at
-once and never update the public ccache or publish a Release.
-
-For the same local combination check:
+用 9 月 6 日已启动的同 profile 构建对比 `vmlinux.symvers`，候选保留全部 16,717 个旧导出，新增 17 个。三个符号的 CRC 变化都在 XFRM。Oplus 清单里两版都导出的 606 个符号，以及 Qualcomm 清单里两版都导出的 2,519 个符号，CRC 和导出类型均一致。实际 ROM 模块的导入与加载待真机确认。详见本机验证目录的 `resukisu-susfs-symvers-comparison.json`。
+
+## 11 月 28 日真机基线
+
+通过 Termux SSH 和 Android root 读取 PLQ110，现用 ROM 是 `Project_Infinity-X-3.12-ktm-26.07.2026`（Android 16），活动槽为 `_a`。运行配置与活动分区解出的 Image 都匹配 9 月 7 日的 `ace6-main-release-compat-6.6` 构建。
+
+本机 `device-backups/PLQ110-pre-kernel-20260928/boot_a.img` 与活动分区 SHA-256 完全一致，值为 `8454836ee975b01788e27ae59ece6b8428021c9aa50ab2b3a23c3238d1aad40b`。Android 报告的 bootloader 属性是 `locked/green`，现用内核配置启用了 SUSFS 的 bootconfig 伪装功能。实际 bootloader 状态待直接核对。
+
+从当前 ROM 读取并解析了 vendor 和 system 的 589 个模块文件。563 个已加载模块可对应到这些文件，未发现候选给原本匹配的内核符号引入版本不匹配。另一个已加载模块的 Build ID 与文件相符，所依赖的 31 个内核导出符号仍在候选中，CRC 均一致。该文件缺少可比的版本记录。
+
+Droidspaces 的 Debian Trixie 实例正在运行，zram 当前使用 `lz4kd`。已编的 `d19be24` ReSukiSU + SUSFS 组合配置会关闭 Droidspaces 和 Re:Kernel，zram 则使用 `lzo-rle`。同功能对照有利于把内核更新和功能配置变动分开验证。
+
+11 月 28 日再次通过 Termux SSH 做只读复核：boot ID 前后相同，没有重启或写分区；活动槽仍为 `_a`，活动 `boot_a` 哈希继续匹配留存备份。当前 ZRAM 为 6 GiB / `lz4kd`，swap 文件为 2 GiB，Droidspaces 中 Debian Trixie 与 Kali 均在运行。Android 属性仍报告 locked/green，但 SUSFS bootconfig 伪装已启用，因此不能据此认定真实 bootloader 状态；还需直接进入 fastboot 核对。
+
+本机记录位于 `work/_tmp/ace6-d19be24-20261128/device-ssh-20261128.NQiNcZ/`，本轮完整构建和 ABI 记录位于 `work/_tmp/ace6-d19be24-20261128/full-parity/`。
+
+## 9 月启动回归
+
+前三个本地 ZIP 同名。核对时以 ZIP SHA-256 和内嵌配置识别。
+
+| 本地产物目录 | ZIP SHA-256 前缀 | 已有结果 |
+| --- | --- | --- |
+| `out/20260928-fullall/` | `b6fea11eece65622` | 用户报告 bootloop，recovery 也无法进入 |
+| `out/20260928-A/` | `89ba8781de2eb771` | 配置回退对照包，尚无启动结果 |
+| `out/20260928-full/` | `612beb313f205489` | 与默认兼容 profile 的包逐字节一致，尚无该包的启动结果 |
+| `out/main-release-compat-6.6/` | `1c890fe6f9d63d24` | 9 月 7 日有启动后验收记录的包 |
+
+全量原包与配置回退包用了相同的 `config_id` 和 `lock_id`，两份 Image 的 Kconfig 不同。配置回退包与 9 月 7 日可启动包的内嵌 Kconfig 只差 pahole 版本和签名密钥路径，两份 Image 仍有字节差异。启动失败的具体原因待设备对照。
+
+9 月 28 日的回滚备份位于工作区的 `device-backups/PLQ110-pre-kernel-20260928/boot_a.img`，SHA-256 为 `8454836ee975b01788e27ae59ece6b8428021c9aa50ab2b3a23c3238d1aad40b`。接手核对时 ADB 和 fastboot 均未列出设备。
+
+## 常用检查
+
+从仓库根目录运行。
 
 ```bash
-python3 scripts/debug_combinations.py --json-out work/_tmp/debug-combinations.json
+python3 scripts/ci.py
+./reproduce.sh --profile ace6-minimal-6.6 --dry-run
+./check_device.sh --build-out out/ace6-resukisu-susfs-inline-6.6 --dry-run
 ```
 
-### Flash
+构建器从 [profile](profiles/) 和 [源码锁](manifests/locks/) 解析输入，在 `work/` 准备源码，生成的 AK3 与 `build-manifest.json` 位于 `out/`。设备采集入口核对 ZIP 哈希、内核 banner 和内嵌配置。真机通过短时采集时，结论仍为 `partial-pass`。完整发布验收还包括相机拍摄、通话和蜂窝数据、充电、休眠唤醒、长期稳定性及回滚。 [构建入口](scripts/build.py) · [采集入口](scripts/device.py) · [CI 工作流](.github/workflows/ci.yml)
 
-1. **Back up the current slot's boot partition first** — via OrangeFox (OFRP) or any recovery's built-in backup, or:
-   `adb shell "dd if=/dev/block/by-name/boot_$(getprop ro.boot.slot) of=/sdcard/boot_backup.img"`
-2. Flash the AK3 zip (`Kernel-Ace6-*.zip`) via recovery (TWRP / OrangeFox / AOSP recovery): Install → select the zip → reboot. Or install it via the KernelSU manager (Install → flash image). AnyKernel3 targets the **active slot's `boot`** automatically (`boot_a` / `boot_b`, depending on the running slot)
-3. **Partition requirement**: this kernel writes to `boot` only; it does not write to `init_boot` or the inactive slot
-4. For a bootloop, restore the backed-up stock boot image
+## 下一步
 
-### Toolchain
+1. 先直接核对真实 bootloader 状态、可用写入通道和回滚方式；Android 的 locked/green 属性受 SUSFS 伪装影响，不能作为依据。
+2. 完成 EVDI/虚拟 HCI、Re:Kernel userspace 协议和 ZRAM writeback backing-device 的运行时核验。
+3. 只有在确认回滚路径并获得明确刷写授权后，才对全功能候选做受控启动测试；当前没有刷写任何分区。9 月配置回退包的 bootloop 对照另行处理。
 
-- Uses **AOSP Clang 21.0.0 (r563880c)** — the exact same toolchain as the official OnePlus kernel build
-- The build downloads it from the **`toolchain-AOSP-Clang-21.0.0-r563880c` Release of the fork**. The Upload step in "First fork" is required because the pipeline has no apt.llvm.org fallback.
+## 历史档案
 
-### Notes
+[归档目录](archive/) 保留原 README、贡献指南、执行记录、证据和截图。原文里的旧代码路径可以到 [归档前的仓库快照](https://github.com/GuLingguang/oneplus-sm8750-kernel-pro-build/tree/090d10f2b5a9bad6d915f3331db9bfdd0a1ff290) 对照。
 
-- Default workflow is a **minimal build** (no KSU, no features); select additional features explicitly
-- `kernel_suffix` and `build_time` allow reproducible, identifiable builds
-- Attribution defaults to `Lingguang@kernel-builder` — change via `build_user`/`build_host`, or disable entirely with `attribution_enable`
-
----
-
-## Artifacts & releases
-
-The repo keeps the kernel package, raw development output, and standalone KSU
-modules in separate distribution paths:
-
-| Output | Where | Flashable? | Notes |
-|---|---|---|---|
-| **AK3 zip** (`Kernel-Ace6-<user>-ksu<ver>-<date>.zip`) | selected `artifact_mode = ak3` | candidate for flashing | AnyKernel3 package; independent KSU modules are not embedded |
-| **`Image`** | local `artifact_mode = image` only | Not flashable | raw development output; it has no target ramdisk/DTB/AVB packaging |
-| **`boot.img` / `all`** | no output currently | Blocked | requires target boot inputs; the builder refuses to fabricate one |
-| **standalone KSU module zips** | `independent_modules = true` | install separately in KernelSU | one zip per self-authored module; never silently inserted into AK3 |
-| **`toolchain-…` / `ccache-…` Releases** | Releases tab | Not flashable | build infrastructure (toolchain / ccache), not kernels |
-
-- Run artifacts are kept **14 days** (`retention-days` in `build.yml`); Releases are permanent
-- Release tags look like `kernel-20260803-115320-ksu35046` — a point-in-time snapshot of the parameters used for that build
-- Release publication remains a separate gate; `release_enable` is recorded as
-  intent, while the workflow requires `release_allowed=true` after runtime,
-  rollback and handoff evidence. Local builds never publish.
-
----
-
-## Adaptations
-
-This project adapts patches from several sources (primarily the [cctv18/oppo_oplus_realme_sm8750](https://github.com/cctv18/oppo_oplus_realme_sm8750) project, which targets the OnePlus official OKI tree) to the **Ace6 kernel tree** (`lineage-23.2`, kernel 6.6.142). Key adaptations:
-
-- **Patches** are split into independent toggles (`patches/split/00-07, 09`): `07_compile_fixes.patch` applies unconditionally, the rest are gated by workflow features (KSU/SUSFS/lz4/LZ4KD/Droidspaces/BBG/Re:Kernel)
-- **New files** (not created by the patch format) live in `patches/extra/` — lz4/zstd libs, susfs.c, evdi, ntsync, Baseband-guard
-- **Re:Kernel** uses source hooks (netlink + binder/signal) adapted to the lineage-6.6.142 API
-- **Modules** come from the ROM's official prebuilt `vendor_dlkm` — no need to rebuild the module tree
-- Some OnePlus-official-only features (Fengchi scx governor, ADIOS IO scheduler) are **not ported** — their source exists only in the official OKI tree
-
-## Reproducibility
-
-- **Real commit** in LOCALVERSION (from GitHub API, since source is a zip without .git)
-- **`KBUILD_BUILD_TIMESTAMP`** always set: an empty `build_time` resolves to the locked kernel commit's date, so two builds of one lock carry the same stamp and the same artifact name
-- **ccache** with sloppiness config (file mtime/ctime ignored) for fast rebuilds
-- **Public ccache** (optional `ccache_update`): packages and uploads the cache to a Release for near-instant rebuilds
-- **Upstream drift check**: `check_upstream.sh` (also a weekly workflow) cumulatively applies the locked steps to the latest `lineage-23.2` snapshot and uploads a JSON/Markdown report plus an Issue draft; it never creates or edits Issues automatically
-- Verified: every profile has been rebuilt twice from one lock and both builds agree byte for byte, Image and AK3 alike. All nine were also built on the CI runner, and those archives match this host exactly (`docs/evidence/t25-reproducibility-and-cross-host-20260919.json`). One ReSukiSU + SUSFS Inline candidate additionally passed partial device acceptance. Full feature acceptance remains unclaimed.
-
-**GitHub free-tier limits**: Actions provides 2,000 minutes per month and 1 GB of caches; this repository's ccache Release asset is about 630 MB and the toolchain asset about 1.5 GB. Repeated builds consume that allocation. Use `reproduce.sh` for frequent local builds and CI when a hosted runner is required.
-
----
-
-## Local build
-
-The repo includes a **cross-machine local build script** — `reproduce.sh`:
-
-```bash
-./reproduce.sh                          # minimal build (no features)
-./reproduce.sh --ksu resukisu --susfs   # with ReSukiSU + SUSFS
-./reproduce.sh --bbg --lz4 --lz4kd      # locked optional features
-./reproduce.sh --dry-run                # validate IDs/locks without downloads
-python3 scripts/ci.py                   # repository-only CI gate
-```
-
-`reproduce.sh` is a thin adapter around `scripts/build.py`, which is also called
-by Actions. The common entry resolves the exact profile/source lock, clones
-`KERNEL_SRC` into an isolated workspace instead of modifying it, applies the
-ordered patches, runs `olddefconfig`, verifies the actual Image release string,
-and writes a build manifest beside the AK3 output. Re:Kernel and both
-Droidspaces extend compositions are build-capable with explicit runtime
-warnings; KPM remains hard-blocked until its pinned resource is complete. See
-`./reproduce.sh --help` and `docs/execution-t15.md`.
-
-**Requirements**: the locked AOSP Clang 21 archive/toolchain, git, patch, zip,
-make, bc, flex, bison, Python 3 and `strings`. Actions installs the host
-packages and verifies the toolchain archive hash before the common entry runs.
-
-**Directory hygiene**: all intermediates (sources, patched tree, AK3 pack dir)
-live in `work/`; disposable logs/reports go to `work/_tmp/`; artifacts and
-`build-manifest.json` go to `out/`.
-`./reproduce.sh --clean` wipes only the selected work directory for a fresh
-rebuild. Nothing is patched in an external source provider.
-
----
-
-## Repository layout
-
-```
-├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md         # Bug template: ROM, toggles, logs
-│   │   └── bug_report_zh.md      # 中文 Bug 模板
-│   └── workflows/
-│       ├── ci.yml                 # Push/PR: repository and WebUI checks
-│       ├── build.yml             # Main build workflow (manual trigger, 24 inputs)
-│       ├── debug-build.yml        # Manual fast/profile/compile/drift checks
-│       ├── clean-ccache.yml      # Manual: purge GitHub caches / Release ccache assets
-│       ├── upstream-check.yml    # Weekly: do the patches still apply upstream?
-│       └── upload-toolchain.yml  # One-time: upload AOSP clang to Release
-├── patches/
-│   ├── split/                    # 9 independent feature patches (00-07, 09)
-│   ├── extra/                    # New files patches can't create
-│   │   ├── fs/  crypto/  drivers/  include/  lib/
-│   │   │                         # susfs.c, evdi, ntsync, lz4/lz4kd/zstd, headers
-│   │   └── Baseband-guard/       # Anti-format LSM
-│   └── 02_ksu.patch              # SUSFS KernelSU-internal adaptation
-├── config/
-│   └── config_ace6_final.config  # Base kernel config (from the device)
-├── docs/
-│   ├── CUSTOMIZATIONS.md         # Device-side modifications
-│   ├── CUSTOMIZATIONS_zh.md      # 中文版
-│   └── screenshots/              # 10 on-device proofs
-├── modules/
-│   ├── azram-backing/            # KSU module: hybridswap backing at boot (runs first)
-│   ├── selinux_perf/             # KSU module: narrow perf-HAL SELinux allow
-│   └── tcp-config/               # KSU module: TCP algo/qdisc WebUI
-│       └── webui-src/            # WebUI build sources (npm + esbuild)
-├── ak3/                          # AnyKernel3 template (tools/, META-INF/)
-├── lib/                          # faketime libs + ccache-ECS
-├── LICENSE
-├── check_upstream.sh             # Report-only cumulative drift check wrapper
-├── scripts/ci.py                 # Network-free repository CI gate
-├── scripts/drift.py              # Snapshot checker and report/Issue-draft generator
-└── reproduce.sh                  # Local build script
-```
-
----
-
-## Roadmap & help wanted
-
-The build path is implemented and one profile has partial device evidence; release and feature gates remain open. Every item below is a concrete way to help:
-
-**Looking for testers** — especially anyone on official LineageOS (Ace6): one confirmation report would close the biggest open question below.
-
-| Item | Status | How to help |
-|---|---|---|
-| **Re:Kernel runtime verification** | ⛔ blocked by NoActive userspace/runtime gate | provide a named compatible userspace and device evidence |
-| **KPM/KPN on-device test** | ⏳ toolchain ready, not exercised | load a KPM module, report what works/breaks |
-| **LineageOS (Ace6) confirmation** | unverified | test on official LineageOS and submit an issue with the [bug template](.github/ISSUE_TEMPLATE/bug_report.md) |
-| **Other SM8750 devices** | same tree family, unverified | provide device evidence after backing up `boot` |
-
-**Maintenance**: upstream `lineage-23.2` and ReSukiSU changes are tracked. If a tree change prevents patch application, `reproduce.sh` reports the failure during the patch stage; submit an issue with the affected source and profile.
-
-**Contributing**: see [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a report or PR useful.
-
-**Versions**: Release tags follow `kernel-<timestamp>-<feature-flags>` and identify the inputs used by one build. No upgrade path is defined; a tag or local AK3 zip is a candidate record and does not authorize publication.
-
-**Planned features** (all need porting from the official OKI tree — the source is not in lineage):
-
-- **Fengchi scx scheduler** — OnePlus's sched_ext governor
-- **ADIOS IO scheduler** — OnePlus's custom block-layer scheduler
-- **Official Ace6 120W SUPERVOOC charging** — kernel-side vooc protocol stack; the LOS ROM's vendor side may not cooperate, real-device charging is the verification target
-
-These items are not scheduled. Status will be updated when implementation begins.
-
----
-
-## Credits
-
-This project incorporates work from the projects and developers listed below.
-
-### Primary inspiration & patch sources
-
-| Project | Used for |
-|---|---|
-| [cctv18/oppo_oplus_realme_sm8750](https://github.com/cctv18/oppo_oplus_realme_sm8750) | **Primary reference** — workflow design, patch structure, lz4/zstd/Droidspaces/BBG integration, ccache-ECS, faketime |
-| [Ace6-Development/android_kernel_oneplus_sm8750](https://github.com/Ace6-Development/android_kernel_oneplus_sm8750) | Kernel source (lineage-23.2) |
-| [Ace6-Development/android_kernel_oneplus_sm8750-modules](https://github.com/Ace6-Development/android_kernel_oneplus_sm8750-modules) | Module source (symbol link targets) |
-| [LineageOS/android_kernel_oneplus_sm8750-devicetrees](https://github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees) | Device tree source |
-
-### Feature sources
-
-| Project | Used for |
-|---|---|
-| [ReSukiSU/ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) | KernelSU implementation |
-| [simonpunk/susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) | SUSFS kernel patches |
-| [ShirkNeko/susfs4ksu](https://github.com/ShirkNeko/susfs4ksu) | SUSFS mirror |
-| [Sakion-Team/Re-Kernel](https://github.com/Sakion-Team/Re-Kernel) | Re:Kernel source hooks |
-| [KernelSU-Next/KPatch-Next](https://github.com/KernelSU-Next/KPatch-Next) | KPM/KPN toolchain |
-| [ShirkNeko/SukiSU_patch](https://github.com/ShirkNeko/SukiSU_patch) | LZ4KD algorithm |
-| [cctv18/Baseband-guard](https://github.com/cctv18/Baseband-guard) | Anti-format LSM |
-| [ravindu644/Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS) | Droidspaces container |
-| [zzh20188/GKI_KernelSU_SUSFS](https://github.com/zzh20188/GKI_KernelSU_SUSFS) | GhostLock CVE chain, build time, reference |
-
-### Tools & infrastructure
-
-| Project | Used for |
-|---|---|
-| [Android AOSP clang prebuilts](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86) | Official toolchain (r563880c) |
-| [osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3) | AK3 flashable zip template |
-| [cctv18/ccache-ECS](https://github.com/cctv18/ccache-ECS) | Specialized kernel build cache |
-| [ferstar/lz4-zstd](https://github.com/ferstar) | lz4/zstd algorithm updates (via cctv18) |
-| [Xiaomichael](https://github.com/Xiaomichael) | lz4/zstd porting (via cctv18) |
-
-### Special thanks
-
-- [**@cctv18**](https://github.com/cctv18) — the entire build pipeline concept, patch integration, and ccache optimization approach
-- [**@NullCode1337**](https://github.com/NullCode1337) — the Project Infinity X ROM and Ace6 kernel development
-- **All upstream kernel/Android projects** that make custom kernels possible
-
----
-
-## License
-
-[GPL-2.0](LICENSE)
+- [旧中文说明](archive/README_zh.md) · [旧英文说明](archive/README.md) · [历史执行记录](archive/docs/) · [贡献指南](archive/CONTRIBUTING_zh.md)
+- 本机的 DSH 交接、接手评估、ROM CpuTracker 报告和旧构建笔记在 `archive/work/`。同目录的 `archive-manifest.json` 记录原路径和 SHA-256。
+- [问题报告模板](.github/ISSUE_TEMPLATE/bug_report_zh.md) · [GPL-2.0 许可证](LICENSE)

@@ -68,7 +68,7 @@
     },
     {
       "path": "ak3/META-INF/com/google/android/update-binary",
-      "sha256": "18bfaca89bdf67115447895e28b65a6127a8ddab6ff2561b214e70cef35f76f9"
+      "sha256": "3c0ca3af115bf99cbb8332ca3598b159ad043c2fd00b064cbc05503713176088"
     },
     {
       "path": "ak3/META-INF/com/google/android/updater-script",
@@ -76,7 +76,7 @@
     },
     {
       "path": "ak3/anykernel.sh",
-      "sha256": "43f993a7b5f3e089880146dfc9d9d6eedaa5b407a3d64afd5240ee839c0d6c0e"
+      "sha256": "424a9f42dce08805afc45ee9044136d5a6a38ebeef07e1b8da699e7f027baedd"
     },
     {
       "path": "ak3/tools/ak3-core.sh",
@@ -128,15 +128,15 @@
     },
     {
       "path": "scripts/profile.py",
-      "sha256": "9e3d7b35323b53a773b239a17c137791852791ee1a188033b50b357e89b01014"
+      "sha256": "2eb921949e9eeeb4c01b7bc7898ab1be02e120dbeaa9e86874d7eb1ee31481a3"
     },
     {
       "path": "scripts/build.py",
-      "sha256": "deb9b3fd0390943f755a0c9f6675b670195cb0c680e3daa1199990cf915fa6ef"
+      "sha256": "8dab1d284aaad4c4b9b77020139cfc8fbcb874b52413bc6e2a9e6411e13ffbb0"
     },
     {
       "path": "manifests/build-features.json",
-      "sha256": "4b7d65d6036e3ede638bcff91d664b3839d285157488ab37b1238f04be02eb67"
+      "sha256": "af11cd7e95ffcfd438919d03fe1681bd797acec648b44509bb485aae55ed5e78"
     },
     {
       "path": "keys/module-signing.pem",
@@ -157,6 +157,54 @@
     {
       "path": "schemas/manifest.schema.json",
       "sha256": "a87a1e5851e72783cee97649c9f6ea5c64539c80d2c1a242a319b612b575fd35"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-01-manager-registry.patch",
+      "sha256": "2535a68eef1d80f250abd09411abae613fbd24ab24c0970154442f70f6e6fe2d"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-02-authorization-snapshot.patch",
+      "sha256": "a4ae7566a24109a6fde39365a468e452b811047c9692ee0c8214e1a729857f7e"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-03-credential-preparation.patch",
+      "sha256": "af7c81c4f1e00657d4a7839caf4064849a5dfedb0e804e34a5783298f973b363"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-04-manager-scan-work.patch",
+      "sha256": "90a1e4a57d1d751b26c1896930853159a74c92f24153e58e91e3a46fb46e1b4b"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a08-zram-report-read-failure.patch",
+      "sha256": "85fb57d5f9250e22cbf6148f44409b0787ae56e97fe8bd1e8be2cbf6b7a15573"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a08-reject-incomplete-decompression.patch",
+      "sha256": "cc6290ab6dc0b4bd9801b7d13e539e3571a7271745c7da4053b4e53740052cdb"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a08-charge-writeback-budget-before-submit.patch",
+      "sha256": "5270df070c9011caa3652c99aee9109a66157bccc97a07eb4d33c00a4eccc128"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-05-allowlist-persistence.patch",
+      "sha256": "aa63f57f8df52cf318e0c5c2bebf78b1f9a40c01a900d14c29f43ed52075cc8d"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a11-01-host-init-pid-namespace.patch",
+      "sha256": "bf275d03c895a4d0c4b60b459f786e545bc121aa4e5cec02fd15fa0cca3039ac"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-06-package-list-scan-transaction.patch",
+      "sha256": "04a1bf0e9955ba8e19481323d54c0eec0934592fc541d86089e3d75ddef743d2"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-07-dynamic-manager-signature-generation.patch",
+      "sha256": "13e985ca7a012008c127661f96bff19c364aed91ad414745271346d94fc5e44f"
+    },
+    {
+      "path": "patches/integration/ace6-audit-a03-08-preserve-setuid-seccomp-policy.patch",
+      "sha256": "4e08fd51d6c055a5cce843298bee7255a6e8fc7d48e1cab35d24faedcf2ce06e"
     }
   ],
   "steps": [
@@ -214,6 +262,102 @@
       "layer": "integration",
       "path": "patches/integration/ace6-resukisu-manual-6.6.patch",
       "sha256": "ee32a44d40dce64a8015d463aa5307ca51f740d4a6f0c0cae4f742d43627fea5",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-01-manager-registry.patch",
+      "sha256": "2535a68eef1d80f250abd09411abae613fbd24ab24c0970154442f70f6e6fe2d",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-02-authorization-snapshot.patch",
+      "sha256": "a4ae7566a24109a6fde39365a468e452b811047c9692ee0c8214e1a729857f7e",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-03-credential-preparation.patch",
+      "sha256": "af7c81c4f1e00657d4a7839caf4064849a5dfedb0e804e34a5783298f973b363",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-04-manager-scan-work.patch",
+      "sha256": "90a1e4a57d1d751b26c1896930853159a74c92f24153e58e91e3a46fb46e1b4b",
+      "destination": ""
+    },
+    {
+      "source": "kernel",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a08-zram-report-read-failure.patch",
+      "sha256": "85fb57d5f9250e22cbf6148f44409b0787ae56e97fe8bd1e8be2cbf6b7a15573",
+      "destination": ""
+    },
+    {
+      "source": "kernel",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a08-reject-incomplete-decompression.patch",
+      "sha256": "cc6290ab6dc0b4bd9801b7d13e539e3571a7271745c7da4053b4e53740052cdb",
+      "destination": ""
+    },
+    {
+      "source": "kernel",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a08-charge-writeback-budget-before-submit.patch",
+      "sha256": "5270df070c9011caa3652c99aee9109a66157bccc97a07eb4d33c00a4eccc128",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-05-allowlist-persistence.patch",
+      "sha256": "aa63f57f8df52cf318e0c5c2bebf78b1f9a40c01a900d14c29f43ed52075cc8d",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a11-01-host-init-pid-namespace.patch",
+      "sha256": "bf275d03c895a4d0c4b60b459f786e545bc121aa4e5cec02fd15fa0cca3039ac",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-06-package-list-scan-transaction.patch",
+      "sha256": "04a1bf0e9955ba8e19481323d54c0eec0934592fc541d86089e3d75ddef743d2",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-07-dynamic-manager-signature-generation.patch",
+      "sha256": "13e985ca7a012008c127661f96bff19c364aed91ad414745271346d94fc5e44f",
+      "destination": ""
+    },
+    {
+      "source": "resukisu",
+      "operation": "patch",
+      "layer": "integration",
+      "path": "patches/integration/ace6-audit-a03-08-preserve-setuid-seccomp-policy.patch",
+      "sha256": "4e08fd51d6c055a5cce843298bee7255a6e8fc7d48e1cab35d24faedcf2ce06e",
       "destination": ""
     }
   ],

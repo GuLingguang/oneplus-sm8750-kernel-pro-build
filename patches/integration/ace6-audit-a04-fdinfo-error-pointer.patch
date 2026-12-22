@@ -1,0 +1,22 @@
+--- a/fs/proc/fd.c
++++ b/fs/proc/fd.c
+@@ -87,7 +87,7 @@
+ 			goto orig_flow;
+ 		}
+ 		dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
+-		if (!dpath) {
++		if (IS_ERR(dpath)) {
+ 			goto out_kfree;
+ 		}
+ 		if (kern_path(dpath, 0, &path)) {
+--- a/fs/notify/fdinfo.c
++++ b/fs/notify/fdinfo.c
+@@ -121,7 +121,7 @@
+ 				goto orig_flow;
+ 			}
+ 			dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
+-			if (!dpath) {
++			if (IS_ERR(dpath)) {
+ 				goto out_kfree;
+ 			}
+ 			if (kern_path(dpath, 0, &path)) {

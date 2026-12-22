@@ -3,22 +3,24 @@
 
 ### AnyKernel setup
 # global properties
-properties() { '
+properties() {
+    : <<'AK3_PROPERTIES'
 kernel.string=Ace6 Kernel | Build by Lingguang
-do.devicecheck=0
+do.devicecheck=1
 do.modules=0
 do.systemless=0
 do.cleanup=1
 do.cleanuponabort=0
 device.name1=ktm
-device.name2=
+device.name2=OP6113L1
 device.name3=
 device.name4=
 device.name5=
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
-'; } # end properties
+AK3_PROPERTIES
+}
 
 ### AnyKernel install
 ## boot shell variables

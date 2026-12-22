@@ -65,7 +65,7 @@
           "version": "pinned fork"
         }
       },
-      "tree_sha256": "183beb1b3537810a8093ee5df11198e9a860b882e1176c50d79314456a360088",
+      "tree_sha256": "1e25396b7be150e9181ef6078661c7a8ef475ca1bace6dfce5c8dd3a36488d9c",
       "files": [
         {"path": "patches/extra/Baseband-guard/Kconfig", "sha256": "2407b95f428a1ed4f7737fa5a39d57304598435c097ec2308ed429f0cdf04a98"},
         {"path": "patches/extra/Baseband-guard/LICENSE", "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"},
@@ -81,7 +81,7 @@
         {"path": "patches/extra/Baseband-guard/tracing/kernel_compat.h", "sha256": "0d1d2d32c2b2d3ed989c4bfb2bbb5b2179b749dec5d870698fe4ade4d3a99b12"},
         {"path": "patches/extra/Baseband-guard/tracing/tracing.c", "sha256": "92ff295a4f6cb2b79e5ea9b08dd53d4ae4f216d90eba1303c2c75a13816b20e8"},
         {"path": "patches/extra/Baseband-guard/tracing/tracing.h", "sha256": "171c535b3a20fa8fd73c57c5d939c583239f558fe36fea95238e772d55af1373"},
-        {"path": "patches/split/06_baseband_guard.patch", "sha256": "b61304c1f8c377b299380b6d99ee9d08f892d84b7a0f0e93e3ad72f1bbed9692"}
+        {"path": "patches/split/06_baseband_guard.patch", "sha256": "d0422631fceca670133e7045c2657ae1cf1e2fe6a16546bffae457b796c44def"}
       ]
     }
   }

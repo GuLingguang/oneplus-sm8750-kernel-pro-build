@@ -1,0 +1,181 @@
+diff --git a/kernel/compat/kernel_compat.c b/kernel/compat/kernel_compat.c
+index 8be3726..52bc5c6 100644
+--- a/kernel/compat/kernel_compat.c
++++ b/kernel/compat/kernel_compat.c
+@@ -146,6 +146,8 @@ void *ksu_compat_kvrealloc(const void *p, size_t oldsize, size_t newsize, gfp_t
+ // this feature include in 3.5, but from my test, we no need that for 3.5-
+ // directly call is enough
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
++#include <linux/pid.h>
++#include <linux/rcupdate.h>
+ #include <linux/task_work.h>
+ struct ksu_task_work_struct {
+     struct callback_head cb;
+@@ -161,21 +163,25 @@ static void ksu_task_work_dispatcher(struct callback_head *cb)
+ }
+ #endif
+ 
+-void ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
++int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+ {
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+     struct task_struct *tsk;
++    struct ksu_task_work_struct *tw;
++    int ret;
+ 
++    rcu_read_lock();
+     tsk = get_pid_task(find_vpid(1), PIDTYPE_PID);
++    rcu_read_unlock();
+     if (!tsk) {
+         pr_err("ksu run in init find init task err\n");
+-        return;
++        return -ESRCH;
+     }
+ 
+-    // GFP_ATOMIC here, i don't want think the caller is in atomic context or not
+-    struct ksu_task_work_struct *tw = kzalloc(sizeof(struct ksu_task_work_struct), GFP_ATOMIC);
++    tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
+     if (!tw) {
+         pr_err("ksu run in init alloc tw err\n");
++        ret = -ENOMEM;
+         goto put_task;
+     }
+ 
+@@ -183,15 +189,18 @@ void ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+     tw->data = data;
+     tw->cb.func = ksu_task_work_dispatcher;
+ 
+-    if (task_work_add(tsk, &tw->cb, TWA_RESUME)) {
++    ret = task_work_add(tsk, &tw->cb, TWA_RESUME);
++    if (ret) {
+         kfree(tw);
+-        pr_warn("ksu run in init add task_work failed\n");
++        pr_warn("ksu run in init add task_work failed: %d\n", ret);
+     }
+ 
+ put_task:
+     put_task_struct(tsk);
++    return ret;
+ #else
+     callback(data);
++    return 0;
+ #endif
+ }
+ 
+@@ -233,4 +242,4 @@ void setup_ksu_cred_session_keyring(void)
+     pr_info("kernel_compat: %s: install init_session_keyring to ksu_cred\n", __func__);
+ }
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/kernel/compat/kernel_compat.h b/kernel/compat/kernel_compat.h
+index 50141dc..75ec6bd 100644
+--- a/kernel/compat/kernel_compat.h
++++ b/kernel/compat/kernel_compat.h
+@@ -274,7 +274,8 @@ static inline u64 ksu_ktime_get_ns(void)
+ #define in_compat_syscall() is_compat_task()
+ #endif
+ 
+-extern void ksu_run_in_init_if_possible(void (*callback)(void *), void *data);
++/* A nonzero result leaves data owned by the caller. */
++extern int ksu_run_in_init_if_possible(void (*callback)(void *), void *data);
+ 
+ #if defined(CONFIG_KEYS) && (LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) || defined(KSU_COMPAT_IS_HISI_LEGACY) ||    \
+                              defined(KSU_COMPAT_IS_HISI_LEGACY_HM2))
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index 784a348..69801d2 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -29,7 +29,7 @@ struct uid_data {
+     char package[KSU_MAX_PACKAGE_NAME];
+ };
+ 
+-static unsigned long *last_app_id_map = NULL;
++static DECLARE_BITMAP(last_app_id_map, MAX_APP_ID);
+ static DEFINE_MUTEX(app_list_lock);
+ 
+ static void crown_manager(const char *apk, struct list_head *uid_data, u8 signature_index)
+@@ -259,12 +259,8 @@ struct track_throne_struct {
+     unsigned int flags;
+ };
+ 
+-void do_track_throne(void *data)
++static void scan_throne(unsigned int flags)
+ {
+-    struct track_throne_struct *tts = (struct track_throne_struct *)data;
+-    unsigned int flags = tts->flags;
+-    kfree(tts);
+-
+     struct list_head uid_list;
+     struct uid_data *np, *n;
+     struct file *fp;
+@@ -278,12 +274,6 @@ void do_track_throne(void *data)
+     unsigned long *curr_app_id_map = NULL;
+     unsigned long *diff_map = NULL;
+ 
+-    mutex_lock(&app_list_lock);
+-    if (unlikely(!last_app_id_map)) {
+-        last_app_id_map = bitmap_zalloc(MAX_APP_ID, GFP_KERNEL);
+-    }
+-    mutex_unlock(&app_list_lock);
+-
+     curr_app_id_map = bitmap_zalloc(MAX_APP_ID, GFP_KERNEL);
+     if (!curr_app_id_map) {
+         pr_err("track_throne: failed to allocate curr_app_id_map\n");
+@@ -334,6 +324,7 @@ void do_track_throne(void *data)
+ 
+         data = kzalloc(sizeof(struct uid_data), GFP_KERNEL);
+         if (!data) {
++            pr_err("track_throne: failed to allocate package entry\n");
+             filp_close(fp, 0);
+             goto out;
+         }
+@@ -422,19 +413,32 @@ out:
+         bitmap_free(diff_map);
+ }
+ 
++static void do_track_throne(void *data)
++{
++    struct track_throne_struct *work = data;
++    unsigned int flags = work->flags;
++
++    kfree(work);
++    scan_throne(flags);
++}
++
+ void track_throne(unsigned int flags)
+ {
+-    struct track_throne_struct *tts = kzalloc(sizeof(struct track_throne_struct), GFP_KERNEL);
+-    tts->flags = flags;
++    struct track_throne_struct *work;
+ 
+     if (flags & TRACK_THRONE_FORCE_SYNCHRONOUS) {
+-        // usecase:
+-        // renameat & userspace call
++        scan_throne(flags);
++        return;
++    }
+ 
+-        do_track_throne(tts);
+-    } else {
+-        ksu_run_in_init_if_possible(do_track_throne, tts);
++    work = kmalloc(sizeof(*work), GFP_KERNEL);
++    if (!work) {
++        pr_err("track_throne: failed to allocate scan work\n");
++        return;
+     }
++    work->flags = flags;
++    if (ksu_run_in_init_if_possible(do_track_throne, work))
++        kfree(work);
+ }
+ 
+ // for 6.8- kernel, we can use LSM hook in manual hook
+@@ -492,6 +496,6 @@ void __init ksu_throne_tracker_init(void)
+ void __exit ksu_throne_tracker_exit(void)
+ {
+     mutex_lock(&app_list_lock);
+-    bitmap_free(last_app_id_map);
++    bitmap_zero(last_app_id_map, MAX_APP_ID);
+     mutex_unlock(&app_list_lock);
+ }

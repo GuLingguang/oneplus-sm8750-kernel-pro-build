@@ -291,24 +291,20 @@ abort() {
 }
 do_devicecheck() {
   [ "$(file_getprop anykernel.sh do.devicecheck)" == 1 ] || return 1;
-  local device devicename match product testname vendordevice vendorproduct;
+  local device prop testname;
   ui_print "Checking device...";
-  device=$(getprop ro.product.device 2>/dev/null);
-  product=$(getprop ro.build.product 2>/dev/null);
-  vendordevice=$(getprop ro.product.vendor.device 2>/dev/null);
-  vendorproduct=$(getprop ro.vendor.product.device 2>/dev/null);
-  for testname in $(grep '^device.name.*=' anykernel.sh | cut -d= -f2-); do
-    for devicename in $device $product $vendordevice $vendorproduct; do
-      if [ "$devicename" == "$testname" ]; then
-        ui_print "$testname" " ";
-        match=1;
-        break 2;
-      fi;
-    done;
+  # Prefer the vendor identity when a recovery exposes it.
+  for prop in ro.product.vendor.device ro.vendor.product.device ro.product.device ro.build.product; do
+    device=$(getprop "$prop" 2>/dev/null);
+    [ "$device" ] && break;
   done;
-  if [ ! "$match" ]; then
-    abort " " "Unsupported device. Aborting...";
-  fi;
+  for testname in $(grep -E '^device\.name[1-5]=' anykernel.sh | cut -d= -f2-); do
+    if [ "$device" == "$testname" ]; then
+      ui_print "$testname" " ";
+      return 0;
+    fi;
+  done;
+  abort " " "Unsupported device. Aborting...";
 }
 int2ver() {
   if [ "$1" -eq "$1" ] 2>/dev/null; then

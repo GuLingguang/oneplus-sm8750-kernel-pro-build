@@ -1,0 +1,10 @@
+--- a/drivers/gpu/drm/evdi/evdi_lindroid_drv.c
++++ b/drivers/gpu/drm/evdi/evdi_lindroid_drv.c
+@@ -388,6 +388,7 @@
+ 	ret = evdi_gem_cache_init();
+ 	if (ret) {
+ 		evdi_err("Failed to initialize GEM cache: %d", ret);
++		evdi_fb_cache_cleanup();
+ 		evdi_event_system_cleanup();
+ 		return ret;
+ 	}

@@ -35,6 +35,13 @@ FEATURE_PATCHES = {
     "baseband_guard": ("patches/split/06_baseband_guard.patch",),
 }
 
+KSU_HOOK_OPTIONS = {
+    "manual": "KSU_MANUAL_HOOK",
+    "susfs-inline": "KSU_SUSFS",
+    "none": None,
+}
+KSU_HOOK_SYMBOLS = ("KSU_TRACEPOINT_HOOK", "KSU_MANUAL_HOOK", "KSU_SUSFS")
+
 
 def require(condition, message):
     if not condition:
@@ -364,7 +371,7 @@ def read_config(path: Path, symbol: str):
 def require_config(path: Path, symbol: str, expected="y"):
     actual = read_config(path, symbol)
     if expected == "n":
-        require(actual != "y", f"CONFIG_{symbol} expected disabled, found {actual}")
+        require(actual in (None, "n"), f"CONFIG_{symbol} expected disabled, found {actual}")
     else:
         require(actual == expected, f"CONFIG_{symbol} expected {expected}, found {actual}")
 
@@ -390,24 +397,30 @@ MODULE_SIGNING_KEY = "keys/module-signing.pem"
 MODULE_SIGNING_KEY_IN_TREE = "certs/ace6-module-signing.pem"
 
 
-def install_module_signing_key(kernel):
-    """Use the checked-in module signing key instead of a generated one.
+def install_module_signing_key(kernel, lock):
+    """Configure the locked verification certificate or the reproducible default.
 
     ``certs/Makefile`` only generates a random key when ``CONFIG_MODULE_SIG_KEY``
     is exactly ``certs/signing_key.pem``, and it extracts the embedded
     certificate from whatever file that option names. Pointing the option at the
-    checked-in key therefore keeps the certificate identical between builds.
+    same file therefore keeps the certificate identical between builds.
 
-    The key signs nothing in this tree: no loadable module is built, the config
-    does not set ``CONFIG_MODULE_SIG_ALL``, and signature enforcement
-    (``CONFIG_MODULE_SIG_FORCE``) is off. It exists so the Image is
-    reproducible, not as a trust anchor, and it is not secret.
+    An explicit certificate is copied by source preparation and bound by the
+    input lock. The default remains available for profiles without a device
+    baseline. The Image build does not sign loadable modules.
     """
-    source = ROOT / MODULE_SIGNING_KEY
-    require(source.is_file(), f"module signing key is missing: {MODULE_SIGNING_KEY}")
     destination = kernel / MODULE_SIGNING_KEY_IN_TREE
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    copy_file(source, destination)
+    pinned = [step for step in lock["steps"]
+              if step["source"] == "kernel" and step["operation"] == "copy"
+              and step["destination"] == MODULE_SIGNING_KEY_IN_TREE]
+    require(len(pinned) <= 1, "several inputs target the module verification certificate")
+    if pinned:
+        require(destination.is_file() and hash_file(destination) == pinned[0]["sha256"],
+                "prepared module verification certificate differs from the lock")
+    else:
+        source = ROOT / MODULE_SIGNING_KEY
+        require(source.is_file(), f"module signing key is missing: {MODULE_SIGNING_KEY}")
+        copy_file(source, destination)
     set_config(kernel, "--set-str", "CONFIG_MODULE_SIG_KEY", MODULE_SIGNING_KEY_IN_TREE)
 
 
@@ -415,22 +428,17 @@ def configure_kernel(kernel, config, lock):
     config_path = kernel / ".config"
     copy_file(ROOT / "config/config_ace6_final.config", config_path)
     features = config["features"]
-    identity = config["identity"]
+    selected_hook = KSU_HOOK_OPTIONS[lock["hook_mode"]]
+    fragment = ROOT / profile_rules.DROIDSPACES_CONFIG_FRAGMENT
     if features["droidspaces"] in ("standard", "extend"):
         merge = kernel / "scripts/kconfig/merge_config.sh"
-        fragment = ROOT / "config/config_droidspaces_standard_6.6.fragment"
         run_command(["bash", merge, "-m", config_path, fragment], cwd=kernel, capture=True)
 
     set_config(kernel, "--set-str", "CONFIG_LOCALVERSION", kernel_localversion(config, lock), "-d", "CONFIG_LOCALVERSION_AUTO")
-    install_module_signing_key(kernel)
-    if features["ksu_type"] == "none":
-        set_config(kernel, "-d", "CONFIG_KSU", "-d", "CONFIG_KSU_SUSFS")
-    else:
-        set_config(kernel, "-e", "CONFIG_KSU")
-        if features["susfs"]:
-            set_config(kernel, "-e", "CONFIG_KSU_SUSFS")
-        else:
-            set_config(kernel, "-d", "CONFIG_KSU_SUSFS")
+    install_module_signing_key(kernel, lock)
+    set_config(kernel, "-e" if selected_hook else "-d", "CONFIG_KSU")
+    for symbol in KSU_HOOK_SYMBOLS:
+        set_config(kernel, "-e" if symbol == selected_hook else "-d", f"CONFIG_{symbol}")
     if features["droidspaces"] == "false":
         set_config(kernel, "-d", "CONFIG_SYSVIPC", "-d", "CONFIG_NTSYNC", "-d", "CONFIG_DRM_LINDROID_EVDI")
     elif features["droidspaces"] != "extend":
@@ -490,11 +498,11 @@ def configure_kernel(kernel, config, lock):
                 env={**os.environ, "LLVM": "1", "LLVM_IAS": "1"})
     expected = '"lz4kd"' if features["lz4kd"] else '"lzo-rle"'
     require(read_config(config_path, "ZRAM_DEF_COMP") == expected, "default zram compressor check failed")
-    require_config(config_path, "KSU", "y" if features["ksu_type"] != "none" else "n")
-    require_config(config_path, "KSU_SUSFS", "y" if features["susfs"] else "n")
+    require_config(config_path, "KSU", "y" if selected_hook else "n")
+    for symbol in KSU_HOOK_SYMBOLS:
+        require_config(config_path, symbol, "y" if symbol == selected_hook else "n")
     require_config(config_path, "REKERNEL", "y" if features["rekernel"] else "n")
     if features["droidspaces"] in ("standard", "extend"):
-        fragment = ROOT / "config/config_droidspaces_standard_6.6.fragment"
         for symbol in fragment_config_symbols(fragment):
             require_config(config_path, symbol)
     if features["droidspaces"] == "extend":
@@ -650,6 +658,43 @@ def package_independent_modules(work, out, stamp_epoch):
     return artifacts
 
 
+def ak3_template_inventory(lock):
+    installers = {
+        "anykernel.sh",
+        "META-INF/com/google/android/update-binary",
+        "META-INF/com/google/android/updater-script",
+        "tools/ak3-core.sh",
+        "tools/busybox",
+        "tools/magiskboot",
+    }
+    inventory = {
+        entry["path"].removeprefix("ak3/"): entry["sha256"]
+        for entry in lock["local_files"] if entry["path"].startswith("ak3/")
+    }
+    missing_installers = sorted(installers - inventory.keys())
+    require(not missing_installers, f"AK3 lock is missing installer files: {missing_installers}")
+    # Keep the generated Image as the first boot payload found by flash_boot.
+    require(not {"Image", "zImage", "zImage-dtb", "bzImage"}.intersection(inventory),
+            "AK3 template cannot provide the kernel payload")
+
+    template = ROOT / "ak3"
+    require(template.is_dir() and not template.is_symlink(), "invalid AK3 template directory")
+    actual = set()
+    for path in template.rglob("*"):
+        relative = path.relative_to(template)
+        require(not path.is_symlink() and ".git" not in relative.parts,
+                f"unsupported AK3 template entry: {relative}")
+        if path.is_dir():
+            continue
+        require(path.is_file(), f"invalid AK3 template file: {relative}")
+        actual.add(relative.as_posix())
+    undeclared = sorted(actual - inventory.keys())
+    missing = sorted(inventory.keys() - actual)
+    require(not undeclared and not missing,
+            f"AK3 template differs from lock: undeclared={undeclared}, missing={missing}")
+    return inventory
+
+
 def prepare_package(kernel, config, lock, work, out, image_record, stamp_epoch):
     out.mkdir(parents=True, exist_ok=True)
     mode = config["artifacts"]["artifact_mode"]
@@ -661,8 +706,13 @@ def prepare_package(kernel, config, lock, work, out, image_record, stamp_epoch):
         require(shutil.which("zip"), "zip is required for AK3 packaging")
         pack = work / "pack"
         require(not pack.exists(), "pack directory unexpectedly exists in fresh workspace")
-        shutil.copytree(ROOT / "ak3", pack)
+        template_files = ak3_template_inventory(lock)
+        for relative, expected in template_files.items():
+            target = pack / relative
+            copy_file(ROOT / "ak3" / relative, target)
+            require(hash_file(target) == expected, f"AK3 template hash changed: {relative}")
         copy_file(kernel / "arch/arm64/boot/Image", pack / "Image")
+        require(hash_file(pack / "Image") == image_record["sha256"], "Image changed during AK3 packaging")
         script = pack / "anykernel.sh"
         text = script.read_text()
         display = config["identity"]["build_user"] if config["identity"]["attribution_enable"] else "Ace6 Kernel"
@@ -679,10 +729,21 @@ def prepare_package(kernel, config, lock, work, out, image_record, stamp_epoch):
         zip_name = f"Kernel-Ace6-{user}{suffix_part}{suffix}-{stamp}.zip"
         zip_path = out / zip_name
         require(not zip_path.exists(), f"artifact already exists: {zip_path}")
+        files = set(template_files) | {"Image"}
+        directories = {
+            parent.as_posix()
+            for filename in files for parent in Path(filename).parents
+            if parent != Path(".")
+        }
+        entries = sorted(files | directories)
         # zip records each entry's modification time, so two builds from one
         # lock would still differ once the Image matches. Stamp every entry
         # from the same locked input and keep the DOS time in UTC.
-        for entry in sorted(pack.rglob("*")):
+        for name in entries:
+            entry = pack / name
+            # The generated Image and staging directories otherwise inherit the build umask.
+            if name == "Image" or name in directories:
+                entry.chmod(0o755)
             try:
                 os.utime(entry, (stamp_epoch, stamp_epoch), follow_symlinks=False)
             except NotImplementedError:
@@ -695,15 +756,11 @@ def prepare_package(kernel, config, lock, work, out, image_record, stamp_epoch):
         # zips. Hand zip an explicit sorted list of every entry instead, and let
         # -X drop the uid/gid and extended timestamp fields that would otherwise
         # come from whichever host packed it.
-        entries = sorted(
-            path.relative_to(pack).as_posix()
-            for path in pack.rglob("*")
-            if ".git" not in path.relative_to(pack).parts
-        )
-        require(entries, "AK3 template is empty")
         zip_env = dict(os.environ)
         zip_env["TZ"] = "UTC"
-        run_command(["zip", "-9", "-X", zip_path, *entries], cwd=pack, capture=True, env=zip_env)
+        zip_env.pop("ZIPOPT", None)
+        zip_env.pop("ZIP", None)
+        run_command(["zip", "-9", "-X", zip_path, "-nw", "--", *entries], cwd=pack, capture=True, env=zip_env)
         artifacts.append({"kind": "ak3", "path": zip_name, "sha256": hash_file(zip_path), "size": zip_path.stat().st_size})
     if mode in ("image", "all"):
         image_path = out / "Image"
@@ -735,6 +792,8 @@ def resolve(args):
     config, selected = resolve_inputs(args)
     lock = profile_rules.read_json(ROOT / "manifests/locks" / (selected["name"] + ".lock.json"))
     profile_rules.validate_lock(lock, config, selected)
+    if config["artifacts"]["artifact_mode"] in ("ak3", "all"):
+        ak3_template_inventory(lock)
     validate_feature_lock(config)
     report = profile_rules.preflight(config, selected, lock, phase="build")
     require(report["prepare_allowed"], "build blocked: " + "; ".join(report["blockers"]))

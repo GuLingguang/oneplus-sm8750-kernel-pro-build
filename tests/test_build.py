@@ -4,10 +4,75 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import build
+
+
+class HookConfigurationTests(unittest.TestCase):
+    def test_hook_choice_follows_the_profile_and_is_checked_after_olddefconfig(self):
+        for profile_path in sorted((build.ROOT / "profiles").glob("*/profile.json")):
+            name = profile_path.parent.name
+            config, profile = build.profile_rules.normalize({}, name)
+            lock = build.profile_rules.read_json(build.ROOT / "manifests/locks" / f"{name}.lock.json")
+            expected = {
+                "manual": "KSU_MANUAL_HOOK", "susfs-inline": "KSU_SUSFS", "none": None,
+            }[profile["hook_mode"]]
+            compressor = '"lz4kd"' if config["features"]["lz4kd"] else '"lzo-rle"'
+            with self.subTest(profile=name), tempfile.TemporaryDirectory() as tmp:
+                kernel = Path(tmp)
+                with (
+                    patch.object(build, "install_module_signing_key"),
+                    patch.object(build, "set_config") as set_config,
+                    patch.object(build, "run_command"),
+                    patch.object(build, "read_config", return_value=compressor),
+                    patch.object(build, "require_config") as require_config,
+                ):
+                    build.configure_kernel(kernel, config, lock)
+                for symbol in ("KSU_TRACEPOINT_HOOK", "KSU_MANUAL_HOOK", "KSU_SUSFS"):
+                    self.assertIn(call(kernel, "-e" if symbol == expected else "-d", f"CONFIG_{symbol}"),
+                                  set_config.call_args_list)
+                    self.assertIn(call(kernel / ".config", symbol, "y" if symbol == expected else "n"),
+                                  require_config.call_args_list)
+
+    def test_tracepoint_fallback_is_rejected_for_the_manual_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / ".config"
+            config.write_text("CONFIG_KSU_TRACEPOINT_HOOK=y\n# CONFIG_KSU_MANUAL_HOOK is not set\n")
+            with self.assertRaisesRegex(build.BuildError, "CONFIG_KSU_TRACEPOINT_HOOK expected disabled"):
+                build.require_config(config, "KSU_TRACEPOINT_HOOK", "n")
+
+    def test_module_does_not_satisfy_a_disabled_config_requirement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / ".config"
+            config.write_text("CONFIG_NTSYNC=m\n# CONFIG_KSU is not set\n")
+            build.require_config(config, "KSU", "n")
+            build.require_config(config, "KSU_TRACEPOINT_HOOK", "n")
+            with self.assertRaisesRegex(build.BuildError, "CONFIG_NTSYNC expected disabled, found m"):
+                build.require_config(config, "NTSYNC", "n")
+
+
+class ModuleVerificationCertificateTests(unittest.TestCase):
+    def test_locked_certificate_is_kept_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = Path(tmp)
+            destination = kernel / build.MODULE_SIGNING_KEY_IN_TREE
+            destination.parent.mkdir()
+            destination.write_bytes(b"prepared verification certificate")
+            lock = {"steps": [{
+                "source": "kernel", "operation": "copy", "destination": build.MODULE_SIGNING_KEY_IN_TREE,
+                "sha256": build.hash_file(destination),
+            }]}
+            with patch.object(build, "set_config") as set_config:
+                build.install_module_signing_key(kernel, lock)
+                set_config.assert_called_once_with(
+                    kernel, "--set-str", "CONFIG_MODULE_SIG_KEY", build.MODULE_SIGNING_KEY_IN_TREE,
+                )
+                self.assertEqual(destination.read_bytes(), b"prepared verification certificate")
+                destination.write_bytes(b"different certificate")
+                with self.assertRaisesRegex(build.BuildError, "verification certificate differs"):
+                    build.install_module_signing_key(kernel, lock)
 
 
 class CommandTimeoutTests(unittest.TestCase):

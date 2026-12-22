@@ -1,0 +1,53 @@
+diff --git a/drivers/android/binder.c b/drivers/android/binder.c
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -3376,6 +3376,24 @@
+ 			goto err_dead_binder;
+ 		}
+ 		e->to_node = target_node->debug_id;
++		if (WARN_ON(proc == target_proc)) {
++			binder_txn_error("%d:%d self transactions not allowed\n",
++				thread->pid, proc->pid);
++			return_error = BR_FAILED_REPLY;
++			return_error_param = -EINVAL;
++			return_error_line = __LINE__;
++			goto err_invalid_target_handle;
++		}
++		trace_android_vh_binder_trans(target_proc, proc, thread, tr);
++		if (security_binder_transaction(proc->cred,
++						target_proc->cred) < 0) {
++			binder_txn_error("%d:%d transaction credentials failed\n",
++				thread->pid, proc->pid);
++			return_error = BR_FAILED_REPLY;
++			return_error_param = -EPERM;
++			return_error_line = __LINE__;
++			goto err_invalid_target_handle;
++		}
+ #ifdef CONFIG_REKERNEL
+ 		if (target_proc
+ 			&& (NULL != target_proc->tsk)
+@@ -3390,24 +3408,6 @@
+ 				rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+ 		}
+ #endif
+-		if (WARN_ON(proc == target_proc)) {
+-			binder_txn_error("%d:%d self transactions not allowed\n",
+-				thread->pid, proc->pid);
+-			return_error = BR_FAILED_REPLY;
+-			return_error_param = -EINVAL;
+-			return_error_line = __LINE__;
+-			goto err_invalid_target_handle;
+-		}
+-		trace_android_vh_binder_trans(target_proc, proc, thread, tr);
+-		if (security_binder_transaction(proc->cred,
+-						target_proc->cred) < 0) {
+-			binder_txn_error("%d:%d transaction credentials failed\n",
+-				thread->pid, proc->pid);
+-			return_error = BR_FAILED_REPLY;
+-			return_error_param = -EPERM;
+-			return_error_line = __LINE__;
+-			goto err_invalid_target_handle;
+-		}
+ 		binder_inner_proc_lock(proc);
+ 
+ 		w = list_first_entry_or_null(&thread->todo,

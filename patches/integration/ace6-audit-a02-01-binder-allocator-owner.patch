@@ -1,0 +1,72 @@
+diff --git a/drivers/android/binder_alloc.c b/drivers/android/binder_alloc.c
+--- a/drivers/android/binder_alloc.c
++++ b/drivers/android/binder_alloc.c
+@@ -17,7 +17,11 @@
+ #include <linux/vmalloc.h>
+ #include <linux/slab.h>
+ #ifdef CONFIG_REKERNEL
++#include <linux/pid.h>
++#include <linux/rcupdate.h>
++#include <linux/sched/signal.h>
+ #include "../rekernel/rekernel.h"
++#include "binder_internal.h"
+ #endif
+ #include <linux/sched.h>
+ #include <linux/sched/task.h>
+@@ -437,6 +441,33 @@
+ 	return false;
+ }
+ 
++#ifdef CONFIG_REKERNEL
++static void binder_alloc_notify_full(struct binder_alloc *alloc)
++{
++	struct task_struct *owner, *leader;
++	char message[REKERNEL_PACKET_SIZE];
++	int length;
++
++	/*
++	 * The Binder process retains the opener's task and its signal.
++	 * Use that group's PID object to follow a change of group leader.
++	 */
++	owner = container_of(alloc, struct binder_proc, alloc)->tsk;
++	rcu_read_lock();
++	leader = pid_task(READ_ONCE(owner->signal->pids[PIDTYPE_TGID]),
++			  PIDTYPE_TGID);
++	if (leader && rekernel_line_is_frozen(leader)) {
++		length = snprintf(message, sizeof(message),
++				  "type=Binder,bindertype=free_buffer_full,oneway=1,from_pid=%d,from=%d,target_pid=%d,target=%d;",
++				  current->pid, task_uid(current).val,
++				  alloc->pid, task_uid(leader).val);
++		if (length > 0 && length < sizeof(message))
++			rekernel_send_netlink(message, length);
++	}
++	rcu_read_unlock();
++}
++#endif
++
+ /* Callers preallocate @new_buffer, it is freed by this function if unused */
+ static struct binder_buffer *binder_alloc_new_buf_locked(
+ 				struct binder_alloc *alloc,
+@@ -465,20 +496,8 @@
+ 	if (is_async && alloc->free_async_space < size) {
+ #ifdef CONFIG_REKERNEL
+ 		if (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
+-			|| (alloc->free_async_space < REKERNEL_WARN_AHEAD_SPACE)) {
+-			struct task_struct *proc_task = NULL;
+-			proc_task = find_get_task_by_vpid(alloc->pid);
+-			if (proc_task != NULL) {
+-				if (rekernel_line_is_frozen(proc_task)) {
+-					int binder_kmsg_len;
+-					char binder_kmsg[REKERNEL_PACKET_SIZE];
+-					binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=free_buffer_full,oneway=1,from_pid=%d,from=%d,target_pid=%d,target=%d;", current->pid, task_uid(current).val, proc_task->pid, task_uid(proc_task).val);
+-					if (binder_kmsg_len > 0 && binder_kmsg_len < sizeof(binder_kmsg))
+-						rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+-				}
+-				put_task_struct(proc_task);
+-			}
+-		}
++		    || alloc->free_async_space < REKERNEL_WARN_AHEAD_SPACE)
++			binder_alloc_notify_full(alloc);
+ #endif
+ 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
+ 			     "%d: binder_alloc_buf size %zd failed, no async space left\n",

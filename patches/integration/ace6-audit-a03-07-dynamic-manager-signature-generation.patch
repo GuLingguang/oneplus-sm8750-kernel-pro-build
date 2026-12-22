@@ -1,0 +1,301 @@
+diff --git a/kernel/feature/dynamic_manager.c b/kernel/feature/dynamic_manager.c
+index 6c21106..5509df2 100644
+--- a/kernel/feature/dynamic_manager.c
++++ b/kernel/feature/dynamic_manager.c
+@@ -2,6 +2,7 @@
+ #include <linux/fs.h>
+ #include <linux/gfp.h>
+ #include <linux/kernel.h>
++#include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/version.h>
+ #include <linux/sched.h>
+@@ -32,22 +33,36 @@ static struct dynamic_manager_config dynamic_manager = {
+     .hash = "0000000000000000000000000000000000000000000000000000000000000000",
+     .is_set = 0
+ };
++static DEFINE_MUTEX(dynamic_manager_lock);
++static u64 dynamic_manager_generation;
+ 
+-bool ksu_is_dynamic_manager_enabled(void)
++bool ksu_match_dynamic_manager_sign(u32 size, const char *hash, u64 *generation)
+ {
+-    return dynamic_manager.is_set;
++    bool matched;
++
++    mutex_lock(&dynamic_manager_lock);
++    matched = dynamic_manager.is_set && size == dynamic_manager.size && !strcmp(hash, dynamic_manager.hash);
++    if (matched)
++        *generation = dynamic_manager_generation;
++    mutex_unlock(&dynamic_manager_lock);
++    return matched;
+ }
+ 
+-apk_sign_key_t ksu_get_dynamic_manager_sign(void)
++bool ksu_register_dynamic_manager(u32 uid, u64 generation)
+ {
+-    apk_sign_key_t sign_key = { .size = dynamic_manager.size, .sha256 = dynamic_manager.hash };
+-
+-    return sign_key;
++    bool valid;
++
++    /* Share the update and revocation boundary with the manager registry. */
++    mutex_lock(&dynamic_manager_lock);
++    valid = dynamic_manager.is_set && generation == dynamic_manager_generation;
++    if (valid)
++        ksu_register_manager(uid, KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
++    mutex_unlock(&dynamic_manager_lock);
++    return valid;
+ }
+ 
+ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
+ {
+-    unsigned long flags;
+     int ret = 0;
+     int i;
+ 
+@@ -72,6 +87,7 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
+             }
+         }
+ 
++        mutex_lock(&dynamic_manager_lock);
+         if (dynamic_manager.is_set) {
+             ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
+         }
+@@ -83,6 +99,8 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
+         dynamic_manager.hash[64] = '\0';
+ 
+         dynamic_manager.is_set = 1;
++        dynamic_manager_generation++;
++        mutex_unlock(&dynamic_manager_lock);
+ 
+         if (cmd->operation == DYNAMIC_MANAGER_OP_SET_SYNCHRONOUS)
+             track_throne(TRACK_THRONE_FORCE_SEARCH_MGR | TRACK_THRONE_FORCE_SYNCHRONOUS);
+@@ -92,6 +110,7 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
+         break;
+ 
+     case DYNAMIC_MANAGER_OP_GET:
++        mutex_lock(&dynamic_manager_lock);
+         if (dynamic_manager.is_set) {
+             cmd->size = dynamic_manager.size;
+ 
+@@ -101,11 +120,14 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
+         } else {
+             ret = -ENODATA;
+         }
++        mutex_unlock(&dynamic_manager_lock);
+         break;
+     case DYNAMIC_MANAGER_OP_WIPE:
++        mutex_lock(&dynamic_manager_lock);
+         dynamic_manager.is_set = 0;
+-        ret = 0;
++        dynamic_manager_generation++;
+         ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
++        mutex_unlock(&dynamic_manager_lock);
+         pr_info("dynamic manager kernel settings reseted");
+         break;
+ 
+diff --git a/kernel/feature/dynamic_manager.h b/kernel/feature/dynamic_manager.h
+index bba5a9f..4861585 100644
+--- a/kernel/feature/dynamic_manager.h
++++ b/kernel/feature/dynamic_manager.h
+@@ -3,7 +3,6 @@
+ 
+ #include <linux/types.h>
+ #include "ksu.h"
+-#include "manager/manager_sign.h"
+ #include "uapi/supercall.h"
+ 
+ struct dynamic_manager_config {
+@@ -21,7 +20,8 @@ struct manager_info {
+ // Dynamic sign operations
+ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd);
+ bool ksu_load_dynamic_manager(void);
+-bool ksu_is_dynamic_manager_enabled(void);
+-apk_sign_key_t ksu_get_dynamic_manager_sign(void);
++bool ksu_match_dynamic_manager_sign(u32 size, const char *hash, u64 *generation);
++/* The result reports generation validity, since registry insertion returns void. */
++bool ksu_register_dynamic_manager(u32 uid, u64 generation);
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
+index d60e5d5..c242915 100644
+--- a/kernel/manager/apk_sign.c
++++ b/kernel/manager/apk_sign.c
+@@ -114,12 +114,11 @@ static bool read_length_prefixed_end(struct file *fp, loff_t *pos, loff_t contai
+     return true;
+ }
+ 
+-static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, u8 *matched_index)
++static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, struct ksu_manager_match *match)
+ {
+     u8 i;
+     apk_sign_key_t sign_key;
+     loff_t signers_end, signer_end, signed_data_end, digests_end, certificates_end;
+-    bool signature_valid = false;
+     u32 certificate_size;
+ 
+     // v2 block: signers sequence -> first signer -> signed data -> digests
+@@ -167,22 +166,15 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, u8 *matc
+     for (i = 0; i < ARRAY_SIZE(apk_sign_keys); i++) {
+         sign_key = apk_sign_keys[i];
+         if (certificate_size == sign_key.size && strcmp(sign_key.sha256, hash_str) == 0) {
+-            if (matched_index)
+-                *matched_index = i;
+-            signature_valid = true;
+-            break;
++            match->index = i;
++            return true;
+         }
+     }
+ 
+-    if (!signature_valid && ksu_is_dynamic_manager_enabled()) {
+-        sign_key = ksu_get_dynamic_manager_sign();
+-        if (certificate_size == sign_key.size && strcmp(sign_key.sha256, hash_str) == 0) {
+-            if (matched_index)
+-                *matched_index = KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER;
+-            signature_valid = true;
+-        }
+-    }
+-    return signature_valid;
++    if (!ksu_match_dynamic_manager_sign(certificate_size, hash_str, &match->dynamic_generation))
++        return false;
++    match->index = KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER;
++    return true;
+ }
+ 
+ struct zip_entry_header {
+@@ -235,7 +227,7 @@ static bool has_v1_signature_file(struct file *fp)
+     return false;
+ }
+ 
+-static __always_inline bool check_v2_signature(char *path, u8 *signature_index)
++static __always_inline bool check_v2_signature(char *path, struct ksu_manager_match *match)
+ {
+     unsigned char buffer[0x10] = { 0 };
+     u32 cd_offset;
+@@ -247,7 +239,7 @@ static __always_inline bool check_v2_signature(char *path, u8 *signature_index)
+     int v2_signing_blocks = 0;
+     bool v3_signing_exist = false;
+     bool v3_1_signing_exist = false;
+-    u8 matched_index = -1;
++    struct ksu_manager_match matched = { 0 };
+     int i;
+     struct file *fp = filp_open(path, O_RDONLY, 0);
+     if (IS_ERR(fp)) {
+@@ -329,7 +321,7 @@ static __always_inline bool check_v2_signature(char *path, u8 *signature_index)
+         if (id == 0x7109871au) {
+             v2_signing_blocks++;
+ 
+-            v2_signing_valid = check_block(fp, &pos, pair_end, &matched_index);
++            v2_signing_valid = check_block(fp, &pos, pair_end, &matched);
+         } else if (id == 0xf05368c0u) {
+             // http://aospxref.com/android-14.0.0_r2/xref/frameworks/base/core/java/android/util/apk/ApkSignatureSchemeV3Verifier.java#73
+             v3_signing_exist = true;
+@@ -371,10 +363,7 @@ clean:
+     }
+ 
+     if (v2_signing_valid) {
+-        if (signature_index) {
+-            *signature_index = matched_index;
+-        }
+-
++        *match = matched;
+         return true;
+     }
+     return false;
+@@ -440,7 +429,7 @@ int get_pkg_from_apk_path(char *pkg, const char *path)
+     return 0;
+ }
+ 
+-bool is_manager_apk(char *path, u8 *signature_index)
++bool is_manager_apk(char *path, struct ksu_manager_match *match)
+ {
+ #ifdef KSU_MANAGER_PACKAGE
+     char pkg[KSU_MAX_PACKAGE_NAME];
+@@ -454,5 +443,5 @@ bool is_manager_apk(char *path, u8 *signature_index)
+         return false;
+     }
+ #endif
+-    return check_v2_signature(path, signature_index);
++    return check_v2_signature(path, match);
+ }
+diff --git a/kernel/manager/apk_sign.h b/kernel/manager/apk_sign.h
+index a5ae39a..c40012a 100644
+--- a/kernel/manager/apk_sign.h
++++ b/kernel/manager/apk_sign.h
+@@ -4,9 +4,14 @@
+ #include <linux/types.h>
+ #include "ksu.h"
+ 
+-bool is_manager_apk(char *path, u8 *signature_index);
++struct ksu_manager_match {
++    u64 dynamic_generation;
++    u8 index;
++};
++
++bool is_manager_apk(char *path, struct ksu_manager_match *match);
+ int get_pkg_from_apk_path(char *pkg, const char *path);
+ 
+ bool is_dynamic_manager_apk(char *path, int *signature_index);
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index 9ffbad9..42d2866 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -32,7 +32,7 @@ struct uid_data {
+ static DECLARE_BITMAP(last_app_id_map, MAX_APP_ID);
+ static DEFINE_MUTEX(app_list_lock);
+ 
+-static void crown_manager(const char *apk, struct list_head *uid_data, u8 signature_index)
++static void crown_manager(const char *apk, struct list_head *uid_data, const struct ksu_manager_match *match)
+ {
+     char pkg[KSU_MAX_PACKAGE_NAME];
+     struct uid_data *np;
+@@ -45,9 +45,13 @@ static void crown_manager(const char *apk, struct list_head *uid_data, u8 signat
+ 
+     list_for_each_entry (np, uid_data, list) {
+         if (strncmp(np->package, pkg, KSU_MAX_PACKAGE_NAME) == 0) {
+-            pr_info("Crowning manager: %s uid=%d, signature_index=%d\n", pkg, np->uid, signature_index);
+-
+-            ksu_register_manager(np->uid, signature_index);
++            if (match->index == KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER) {
++                if (!ksu_register_dynamic_manager(np->uid, match->dynamic_generation))
++                    break;
++            } else {
++                ksu_register_manager(np->uid, match->index);
++            }
++            pr_info("Manager signature match: %s uid=%d, signature_index=%d\n", pkg, np->uid, match->index);
+             break;
+         }
+     }
+@@ -185,7 +189,7 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
+                 .depth = pos->depth,
+             };
+             struct file *file;
+-            u8 signature_index = 0;
++            struct ksu_manager_match match;
+ 
+             // make sure to clean buffer on every iteration
+             memset(candidate_path, 0, DATA_PATH_LEN);
+@@ -224,13 +228,13 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
+             if (!strstarts(candidate_path, "/data/ap"))
+                 goto skip_iterate;
+ 
+-            bool is_manager = is_manager_apk(candidate_path, &signature_index);
++            bool is_manager = is_manager_apk(candidate_path, &match);
+             pr_info("Found new base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+ 
+             if (likely(!is_manager))
+                 goto skip_iterate;
+ 
+-            crown_manager(candidate_path, uid_data, signature_index);
++            crown_manager(candidate_path, uid_data, &match);
+ 
+         skip_iterate:
+             list_del(&pos->list);

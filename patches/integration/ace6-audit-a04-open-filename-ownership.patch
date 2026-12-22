@@ -1,0 +1,91 @@
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -3873,6 +3873,7 @@
+ 		struct file *file)
+ {
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	struct filename *original_filename = nd->name;
+ 	int old_dfd = nd->dfd;
+ 	bool is_nd_state_root_preset = (nd->state & ND_ROOT_PRESET);
+ 	struct filename *fake_filename = NULL;
+@@ -3891,6 +3892,7 @@
+ 			set_nameidata(nd, old_dfd, fake_filename, NULL);
+ 			error = path_lookupat(nd, flags | LOOKUP_DIRECTORY, &path);
+ 			if (unlikely(error)) {
++				nd->name = original_filename;
+ 				putname(fake_filename);
+ 				return error;
+ 			}
+@@ -3911,8 +3913,10 @@
+ out:
+ 	path_put(&path);
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+-	if (fake_filename && !IS_ERR(fake_filename))
++	if (fake_filename && !IS_ERR(fake_filename)) {
++		nd->name = original_filename;
+ 		putname(fake_filename);
++	}
+ #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 	return error;
+ }
+@@ -3920,6 +3924,7 @@
+ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
+ {
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	struct filename *original_filename = nd->name;
+ 	int old_dfd = nd->dfd;
+ 	bool is_nd_state_root_preset = (nd->state & ND_ROOT_PRESET);
+ 	struct filename *fake_filename = NULL;
+@@ -3938,6 +3943,7 @@
+ 				set_nameidata(nd, old_dfd, fake_filename, NULL);
+ 				error = path_lookupat(nd, flags, &path);
+ 				if (unlikely(error)) {
++					nd->name = original_filename;
+ 					putname(fake_filename);
+ 					return error;
+ 				}
+@@ -3949,8 +3955,10 @@
+ 		path_put(&path);
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+-	if (fake_filename && !IS_ERR(fake_filename))
++	if (fake_filename && !IS_ERR(fake_filename)) {
++		nd->name = original_filename;
+ 		putname(fake_filename);
++	}
+ #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 	return error;
+ }
+@@ -3959,6 +3967,7 @@
+ 			const struct open_flags *op, unsigned flags)
+ {
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	struct filename *original_filename = nd->name;
+ 	int old_dfd = nd->dfd;
+ 	bool is_nd_state_root_preset = (nd->state & ND_ROOT_PRESET);
+ 	struct filename *fake_filename = NULL;
+@@ -3983,7 +3992,11 @@
+ 		if (!error && !is_nd_state_root_preset &&
+ 			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
+ 		{
+-			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
++			/* Allocating the replacement filename can sleep. */
++			if ((nd->flags & LOOKUP_RCU) && !try_to_unlazy(nd))
++				error = -ECHILD;
++			else
++				fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
+ 			if (fake_filename && !IS_ERR(fake_filename)) {
+ 				const char *new_s = NULL;
+ 				terminate_walk(nd);
+@@ -4001,8 +4014,10 @@
+ 		terminate_walk(nd);
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+-	if (fake_filename && !IS_ERR(fake_filename))
++	if (fake_filename && !IS_ERR(fake_filename)) {
++		nd->name = original_filename;
+ 		putname(fake_filename);
++	}
+ #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 	if (likely(!error)) {
+ 		if (likely(file->f_mode & FMODE_OPENED))

@@ -1,0 +1,22 @@
+diff --git a/drivers/block/zram/zcomp.c b/drivers/block/zram/zcomp.c
+--- a/drivers/block/zram/zcomp.c
++++ b/drivers/block/zram/zcomp.c
+@@ -143,10 +143,14 @@
+ 		const void *src, unsigned int src_len, void *dst)
+ {
+ 	unsigned int dst_len = PAGE_SIZE;
+-
+-	return crypto_comp_decompress(zstrm->tfm,
+-			src, src_len,
+-			dst, &dst_len);
++	int ret;
++
++	ret = crypto_comp_decompress(zstrm->tfm, src, src_len, dst, &dst_len);
++	/* ZRAM compresses whole pages, so a partial result is an I/O error. */
++	if (!ret && dst_len != PAGE_SIZE)
++		return -EIO;
++
++	return ret;
+ }
+ 
+ int zcomp_cpu_up_prepare(unsigned int cpu, struct hlist_node *node)

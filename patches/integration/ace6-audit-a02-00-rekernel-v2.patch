@@ -1,0 +1,399 @@
+diff --git a/drivers/android/binder.c b/drivers/android/binder.c
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -3309,19 +3309,17 @@
+ 		binder_inner_proc_unlock(target_thread->proc);
+ 		trace_android_vh_binder_reply(target_proc, proc, thread, tr);
+ #ifdef CONFIG_REKERNEL
+-		if (rekernel_server_start() == 0) {
+-			if (target_proc
+-				&& (NULL != target_proc->tsk)
+-				&& (NULL != proc->tsk)
+-				&& (task_uid(target_proc->tsk).val <= REKERNEL_MAX_SYSTEM_UID)
+-				&& (proc->pid != target_proc->pid)
+-				&& rekernel_line_is_frozen(target_proc->tsk)) {
+-				int binder_kmsg_len;
+-				char binder_kmsg[REKERNEL_PACKET_SIZE];
+-				binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=reply,oneway=0,from_pid=%d,from=%d,target_pid=%d,target=%d;", proc->pid, task_uid(proc->tsk).val, target_proc->pid, task_uid(target_proc->tsk).val);
+-				if (binder_kmsg_len > 0 && binder_kmsg_len < sizeof(binder_kmsg))
+-					rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+-			}
++		if (target_proc
++			&& (NULL != target_proc->tsk)
++			&& (NULL != proc->tsk)
++			&& (task_uid(target_proc->tsk).val <= REKERNEL_MAX_SYSTEM_UID)
++			&& (proc->pid != target_proc->pid)
++			&& rekernel_line_is_frozen(target_proc->tsk)) {
++			int binder_kmsg_len;
++			char binder_kmsg[REKERNEL_PACKET_SIZE];
++			binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=reply,oneway=0,from_pid=%d,from=%d,target_pid=%d,target=%d;", proc->pid, task_uid(proc->tsk).val, target_proc->pid, task_uid(target_proc->tsk).val);
++			if (binder_kmsg_len > 0 && binder_kmsg_len < sizeof(binder_kmsg))
++				rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+ 		}
+ #endif
+ 	} else {
+@@ -3379,19 +3377,17 @@
+ 		}
+ 		e->to_node = target_node->debug_id;
+ #ifdef CONFIG_REKERNEL
+-		if (rekernel_server_start() == 0) {
+-			if (target_proc
+-				&& (NULL != target_proc->tsk)
+-				&& (NULL != proc->tsk)
+-				&& (task_uid(target_proc->tsk).val > REKERNEL_MIN_USERAPP_UID)
+-				&& (proc->pid != target_proc->pid)
+-				&& rekernel_line_is_frozen(target_proc->tsk)) {
+-				int binder_kmsg_len;
+-				char binder_kmsg[REKERNEL_PACKET_SIZE];
+-				binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=transaction,oneway=%d,from_pid=%d,from=%d,target_pid=%d,target=%d;", tr->flags & TF_ONE_WAY, proc->pid, task_uid(proc->tsk).val, target_proc->pid, task_uid(target_proc->tsk).val);
+-				if (binder_kmsg_len > 0 && binder_kmsg_len < sizeof(binder_kmsg))
+-					rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+-			}
++		if (target_proc
++			&& (NULL != target_proc->tsk)
++			&& (NULL != proc->tsk)
++			&& (task_uid(target_proc->tsk).val > REKERNEL_MIN_USERAPP_UID)
++			&& (proc->pid != target_proc->pid)
++			&& rekernel_line_is_frozen(target_proc->tsk)) {
++			int binder_kmsg_len;
++			char binder_kmsg[REKERNEL_PACKET_SIZE];
++			binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=transaction,oneway=%d,from_pid=%d,from=%d,target_pid=%d,target=%d;", tr->flags & TF_ONE_WAY, proc->pid, task_uid(proc->tsk).val, target_proc->pid, task_uid(target_proc->tsk).val);
++			if (binder_kmsg_len > 0 && binder_kmsg_len < sizeof(binder_kmsg))
++				rekernel_send_netlink(binder_kmsg, binder_kmsg_len);
+ 		}
+ #endif
+ 		if (WARN_ON(proc == target_proc)) {
+diff --git a/drivers/android/binder_alloc.c b/drivers/android/binder_alloc.c
+--- a/drivers/android/binder_alloc.c
++++ b/drivers/android/binder_alloc.c
+@@ -469,8 +469,7 @@
+ 			struct task_struct *proc_task = NULL;
+ 			proc_task = find_get_task_by_vpid(alloc->pid);
+ 			if (proc_task != NULL) {
+-				if (rekernel_server_start() == 0 &&
+-				    rekernel_line_is_frozen(proc_task)) {
++				if (rekernel_line_is_frozen(proc_task)) {
+ 					int binder_kmsg_len;
+ 					char binder_kmsg[REKERNEL_PACKET_SIZE];
+ 					binder_kmsg_len = snprintf(binder_kmsg, sizeof(binder_kmsg), "type=Binder,bindertype=free_buffer_full,oneway=1,from_pid=%d,from=%d,target_pid=%d,target=%d;", current->pid, task_uid(current).val, proc_task->pid, task_uid(proc_task).val);
+diff --git a/drivers/rekernel/rekernel.c b/drivers/rekernel/rekernel.c
+--- a/drivers/rekernel/rekernel.c
++++ b/drivers/rekernel/rekernel.c
+@@ -4,8 +4,13 @@
+ #include <linux/errno.h>
+ #include <linux/freezer.h>
+ #include <linux/kernel.h>
+-#include <linux/mutex.h>
++#include <linux/init.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
+ #include <linux/netlink.h>
++#include <linux/pid.h>
++#include <linux/rcupdate.h>
++#include <linux/sched/signal.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/slab.h>
+@@ -15,34 +20,38 @@
+ 
+ #include "rekernel.h"
+ 
+-enum rekernel_server_state {
+-	REKERNEL_SERVER_DOWN,
+-	REKERNEL_SERVER_STARTING,
+-	REKERNEL_SERVER_READY,
++#define REKERNEL_QUEUE_DEPTH 256
++#define REKERNEL_DRAIN_BATCH 64
++
++struct rekernel_event {
++	size_t length;
++	char payload[REKERNEL_MAX_PAYLOAD];
+ };
+ 
+-static DEFINE_MUTEX(rekernel_server_lock);
+-static enum rekernel_server_state rekernel_state = REKERNEL_SERVER_DOWN;
++static DEFINE_SPINLOCK(rekernel_queue_lock);
++static struct rekernel_event rekernel_queue[REKERNEL_QUEUE_DEPTH];
++static unsigned int rekernel_head, rekernel_tail, rekernel_count;
++static bool rekernel_ready;
++static u64 rekernel_dropped, rekernel_failed, rekernel_delivered;
++static bool rekernel_inflight;
+ static struct sock *rekernel_netlink;
+ static struct proc_dir_entry *rekernel_dir;
+ static struct proc_dir_entry *rekernel_unit_entry;
+ static unsigned int rekernel_netlink_unit = REKERNEL_NETLINK_MIN;
+ 
+-static void rekernel_server_cleanup_locked(void)
+-{
+-	if (rekernel_unit_entry) {
++static void rekernel_drain(struct work_struct *work);
++static DECLARE_WORK(rekernel_work, rekernel_drain);
++
++/* Init-only cleanup: readiness has not been published. */
++static void __init rekernel_server_cleanup(void)
++{
++	if (rekernel_unit_entry)
+ 		proc_remove(rekernel_unit_entry);
+-		rekernel_unit_entry = NULL;
+-	}
+-	if (rekernel_dir) {
++	if (rekernel_dir)
+ 		proc_remove(rekernel_dir);
+-		rekernel_dir = NULL;
+-	}
+-	if (rekernel_netlink) {
++	if (rekernel_netlink)
+ 		netlink_kernel_release(rekernel_netlink);
+-		rekernel_netlink = NULL;
+-	}
+-	rekernel_state = REKERNEL_SERVER_DOWN;
++	rekernel_netlink = NULL;
+ }
+ 
+ static void rekernel_netlink_rcv(struct sk_buff *skb)
+@@ -73,7 +82,26 @@
+ 	.proc_release = single_release,
+ };
+ 
+-static int rekernel_create_netlink_locked(void)
++static int rekernel_stats_show(struct seq_file *m, void *v)
++{
++	unsigned long flags;
++	u64 dropped, failed, delivered;
++	unsigned int queued;
++	bool inflight;
++
++	spin_lock_irqsave(&rekernel_queue_lock, flags);
++	dropped = rekernel_dropped;
++	failed = rekernel_failed;
++	delivered = rekernel_delivered;
++	queued = rekernel_count;
++	inflight = rekernel_inflight;
++	spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++	seq_printf(m, "queued %u\ninflight %u\ndropped %llu\nfailed %llu\ndelivered %llu\n",
++		   queued, inflight, dropped, failed, delivered);
++	return 0;
++}
++
++static int __init rekernel_create_netlink(void)
+ {
+ 	for (rekernel_netlink_unit = REKERNEL_NETLINK_MIN;
+ 	     rekernel_netlink_unit < REKERNEL_NETLINK_MAX;
+@@ -87,19 +115,13 @@
+ 	return -ENODEV;
+ }
+ 
+-int rekernel_server_start(void)
++static int __init rekernel_server_init(void)
+ {
+ 	char unit_name[sizeof("4294967295")];
++	unsigned long flags;
+ 	int ret;
+ 
+-	mutex_lock(&rekernel_server_lock);
+-	if (rekernel_state == REKERNEL_SERVER_READY) {
+-		ret = 0;
+-		goto out;
+-	}
+-
+-	rekernel_state = REKERNEL_SERVER_STARTING;
+-	ret = rekernel_create_netlink_locked();
++	ret = rekernel_create_netlink();
+ 	if (ret)
+ 		goto fail;
+ 
+@@ -117,57 +139,126 @@
+ 		goto fail;
+ 	}
+ 
+-	rekernel_state = REKERNEL_SERVER_READY;
+-	ret = 0;
+-	goto out;
++	/* Socket and unit remain immutable after publication (built-in only). */
++	spin_lock_irqsave(&rekernel_queue_lock, flags);
++	rekernel_ready = true;
++	spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++	if (!proc_create_single("rekernel_stats", 0400, NULL, rekernel_stats_show))
++		pr_warn("Re:Kernel: statistics endpoint unavailable\n");
++	return 0;
+ 
+ fail:
+-	rekernel_server_cleanup_locked();
+-out:
+-	mutex_unlock(&rekernel_server_lock);
++	rekernel_server_cleanup();
++	pr_warn("Re:Kernel: event bridge initialization failed: %d\n", ret);
+ 	return ret;
+ }
+-
+-int rekernel_send_netlink(const char *message, size_t length)
++device_initcall(rekernel_server_init);
++
++static int rekernel_deliver(const struct rekernel_event *event)
+ {
+ 	struct sk_buff *skb;
+ 	struct nlmsghdr *nlh;
++
++	skb = nlmsg_new(event->length, GFP_KERNEL);
++	if (!skb)
++		return -ENOMEM;
++
++	nlh = nlmsg_put(skb, 0, 0, rekernel_netlink_unit, event->length, 0);
++	if (!nlh) {
++		nlmsg_free(skb);
++		return -EMSGSIZE;
++	}
++
++	memcpy(nlmsg_data(nlh), event->payload, event->length);
++	return netlink_unicast(rekernel_netlink, skb, REKERNEL_USER_PORT,
++			       MSG_DONTWAIT);
++}
++
++static void rekernel_drain(struct work_struct *work)
++{
++	struct rekernel_event event;
++	unsigned long flags;
++	unsigned int i;
+ 	int ret;
++
++	for (i = 0; i < REKERNEL_DRAIN_BATCH; i++) {
++		spin_lock_irqsave(&rekernel_queue_lock, flags);
++		if (!rekernel_count) {
++			spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++			return;
++		}
++		event = rekernel_queue[rekernel_head];
++		rekernel_head = (rekernel_head + 1) % REKERNEL_QUEUE_DEPTH;
++		rekernel_count--;
++		rekernel_inflight = true;
++		spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++
++		ret = rekernel_deliver(&event);
++		spin_lock_irqsave(&rekernel_queue_lock, flags);
++		rekernel_inflight = false;
++		if (ret < 0)
++			rekernel_failed++;
++		else
++			rekernel_delivered++;
++		spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++	}
++
++	/* Producers also schedule under this lock; requeueing a running work
++	 * item is supported, and the same work item cannot run concurrently.
++	 */
++	spin_lock_irqsave(&rekernel_queue_lock, flags);
++	if (rekernel_count)
++		schedule_work(&rekernel_work);
++	spin_unlock_irqrestore(&rekernel_queue_lock, flags);
++}
++
++/* Called from atomic contexts: copies only, never allocates or sleeps. */
++int rekernel_send_netlink(const char *message, size_t length)
++{
++	struct rekernel_event *event;
++	unsigned long flags;
++	int ret = 0;
+ 
+ 	if (!message || !length || length > REKERNEL_MAX_PAYLOAD)
+ 		return -EMSGSIZE;
+ 
+-	mutex_lock(&rekernel_server_lock);
+-	if (rekernel_state != REKERNEL_SERVER_READY || !rekernel_netlink) {
++	spin_lock_irqsave(&rekernel_queue_lock, flags);
++	if (!rekernel_ready) {
++		rekernel_dropped++;
+ 		ret = -ENOTCONN;
+-		goto out;
+-	}
+-
+-	skb = nlmsg_new(length, GFP_ATOMIC);
+-	if (!skb) {
+-		ret = -ENOMEM;
+-		goto out;
+-	}
+-
+-	nlh = nlmsg_put(skb, 0, 0, rekernel_netlink_unit, length, 0);
+-	if (!nlh) {
+-		nlmsg_free(skb);
+-		ret = -EMSGSIZE;
+-		goto out;
+-	}
+-
+-	memcpy(nlmsg_data(nlh), message, length);
+-	ret = netlink_unicast(rekernel_netlink, skb, REKERNEL_USER_PORT,
+-				      MSG_DONTWAIT);
+-out:
+-	mutex_unlock(&rekernel_server_lock);
++	} else if (rekernel_count == REKERNEL_QUEUE_DEPTH) {
++		rekernel_dropped++;
++		ret = -ENOSPC;
++	} else {
++		event = &rekernel_queue[rekernel_tail];
++		event->length = length;
++		memcpy(event->payload, message, length);
++		rekernel_tail = (rekernel_tail + 1) % REKERNEL_QUEUE_DEPTH;
++		rekernel_count++;
++		schedule_work(&rekernel_work);
++	}
++	spin_unlock_irqrestore(&rekernel_queue_lock, flags);
+ 	return ret;
+ }
+ 
+ bool rekernel_line_is_frozen(struct task_struct *task)
+ {
++	struct task_struct *leader;
++	bool result = false;
++
+ 	if (!task)
+ 		return false;
+ 
+-	return frozen(task->group_leader) || freezing(task->group_leader);
+-}
++	/* A task reference does not pin its former group leader across exit
++	 * or de_thread(). Resolve the TGID through the RCU PID list instead.
++	 */
++	rcu_read_lock();
++	if (pid_alive(task)) {
++		leader = pid_task(READ_ONCE(task->signal->pids[PIDTYPE_TGID]),
++				  PIDTYPE_TGID);
++		if (leader)
++			result = frozen(leader) || freezing(leader);
++	}
++	rcu_read_unlock();
++	return result;
++}
+diff --git a/drivers/rekernel/rekernel.h b/drivers/rekernel/rekernel.h
+--- a/drivers/rekernel/rekernel.h
++++ b/drivers/rekernel/rekernel.h
+@@ -16,7 +16,6 @@
+ #define REKERNEL_MAX_SYSTEM_UID 2000
+ #define REKERNEL_WARN_AHEAD_SPACE (1U << 17)
+ 
+-int rekernel_server_start(void);
+ int rekernel_send_netlink(const char *message, size_t length);
+ bool rekernel_line_is_frozen(struct task_struct *task);
+ 
+diff --git a/kernel/signal.c b/kernel/signal.c
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1324,14 +1324,12 @@
+ 	int ret = -ESRCH;
+ 	trace_android_vh_do_send_sig_info(sig, current, p);
+ #ifdef CONFIG_REKERNEL
+-	if (rekernel_server_start() == 0) {
+-		if (rekernel_line_is_frozen(p) && (sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT)) {
+-			int signal_kmsg_len;
+-			char signal_kmsg[REKERNEL_PACKET_SIZE];
+-			signal_kmsg_len = snprintf(signal_kmsg, sizeof(signal_kmsg), "type=Signal,signal=%d,killer_pid=%d,killer=%d,dst_pid=%d,dst=%d;", sig, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val);
+-			if (signal_kmsg_len > 0 && signal_kmsg_len < sizeof(signal_kmsg))
+-				rekernel_send_netlink(signal_kmsg, signal_kmsg_len);
+-		}
++	if ((sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT) && rekernel_line_is_frozen(p)) {
++		int signal_kmsg_len;
++		char signal_kmsg[REKERNEL_PACKET_SIZE];
++		signal_kmsg_len = snprintf(signal_kmsg, sizeof(signal_kmsg), "type=Signal,signal=%d,killer_pid=%d,killer=%d,dst_pid=%d,dst=%d;", sig, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val);
++		if (signal_kmsg_len > 0 && signal_kmsg_len < sizeof(signal_kmsg))
++			rekernel_send_netlink(signal_kmsg, signal_kmsg_len);
+ 	}
+ #endif
+ 	if (lock_task_sighand(p, &flags)) {

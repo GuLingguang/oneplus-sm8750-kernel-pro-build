@@ -1,0 +1,380 @@
+diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
+index 070b2fb..8d03232 100644
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -67,11 +67,9 @@ static inline void ksu_set_file_immutable(const char *path_name, bool immutable)
+     path_put(&path);
+ }
+ 
+-static inline void ksu_set_ksud_status(uid_t new_uid)
++static inline void ksu_set_ksud_status(int signature_index)
+ {
+-    u16 appid = new_uid % PER_USER_RANGE;
+-    int signature_index = ksu_get_manager_signature_index_by_appid(appid);
+-    if (signature_index != 255) {
++    if (signature_index != KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER) {
+         ksu_set_file_immutable("/data/adb/ksud", false);
+         pr_info("Mark /data/adb/ksud read write");
+     } else {
+@@ -174,10 +172,10 @@ int ksu_handle_setuid(uid_t new_uid, uid_t old_uid)
+         disable_seccomp();
+ #endif
+         ksu_clear_current_proc_unprivillege();
+-        if (ksu_is_manager_uid(new_uid)) {
++        int signature_index = ksu_mark_manager(new_uid);
++        if (signature_index >= 0) {
+             pr_info("install fd for ksu manager(uid=%d)\n", new_uid);
+-            ksu_mark_manager(new_uid);
+-            ksu_set_ksud_status(new_uid);
++            ksu_set_ksud_status(signature_index);
+             ksu_install_fd();
+         }
+         return 0;
+diff --git a/kernel/manager/manager.c b/kernel/manager/manager.c
+index b96e219..466167e 100644
+--- a/kernel/manager/manager.c
++++ b/kernel/manager/manager.c
+@@ -8,11 +8,11 @@
+ #include "uapi/supercall.h"
+ #include "compat/kernel_compat.h"
+ 
+-u16 ksu_last_manager_appid = KSU_INVALID_APPID;
++static u32 ksu_last_manager_appid = KSU_INVALID_APPID;
+ 
+ struct ksu_manager_node {
+     u8 signature_index;
+-    u16 appid;
++    u32 appid;
+     struct list_head list;
+     struct rcu_head rcu;
+ };
+@@ -20,7 +20,7 @@ struct ksu_manager_node {
+ static LIST_HEAD(ksu_manager_appid_list);
+ static DEFINE_SPINLOCK(ksu_manager_list_write_lock);
+ 
+-bool ksu_is_manager_appid(u16 appid)
++bool ksu_is_manager_appid(u32 appid)
+ {
+     bool found = false;
+     struct ksu_manager_node *pos;
+@@ -39,9 +39,7 @@ bool ksu_is_manager_appid(u16 appid)
+ 
+ bool ksu_is_manager_uid(u32 uid)
+ {
+-    u16 appid = uid % PER_USER_RANGE;
+-
+-    return ksu_is_manager_appid(appid);
++    return ksu_is_manager_appid(uid % PER_USER_RANGE);
+ }
+ 
+ bool is_manager(void)
+@@ -52,101 +50,81 @@ bool is_manager(void)
+ void ksu_register_manager(u32 uid, u8 signature_index)
+ {
+     struct ksu_manager_node *node;
+-    u16 appid;
++    u32 appid = uid % PER_USER_RANGE;
+ 
+-    if (ksu_is_manager_uid(uid))
++    if (appid == KSU_INVALID_APPID || ksu_is_manager_appid(appid))
+         return;
+ 
+     node = kzalloc(sizeof(*node), GFP_ATOMIC);
+     if (unlikely(!node))
+         return;
+ 
+-    appid = uid % PER_USER_RANGE;
+-
+     node->appid = appid;
+     node->signature_index = signature_index;
+ 
+     spin_lock(&ksu_manager_list_write_lock);
+ 
+-    if (ksu_is_manager_uid(uid)) {
++    if (ksu_is_manager_appid(appid)) {
+         spin_unlock(&ksu_manager_list_write_lock);
+         kfree(node);
+         return;
+     }
+ 
+     list_add_tail_rcu(&node->list, &ksu_manager_appid_list);
++    if (ksu_last_manager_appid == KSU_INVALID_APPID)
++        WRITE_ONCE(ksu_last_manager_appid, appid);
+ 
+     spin_unlock(&ksu_manager_list_write_lock);
+-
+-    if (ksu_last_manager_appid == KSU_INVALID_APPID)
+-        ksu_last_manager_appid = appid;
+-    return;
+ }
+ 
+-void ksu_unregister_manager(u32 uid)
++/* The caller holds ksu_manager_list_write_lock. */
++static void reset_last_manager(void)
+ {
+-    struct ksu_manager_node *node, *pos, *tmp;
+-    bool mark_another_manager = false;
+-
+-    if (!ksu_is_manager_uid(uid))
+-        return;
++    struct ksu_manager_node *first;
+ 
+-    u16 appid = uid % PER_USER_RANGE;
++    first = list_first_entry_or_null(&ksu_manager_appid_list, struct ksu_manager_node, list);
++    WRITE_ONCE(ksu_last_manager_appid, first ? first->appid : KSU_INVALID_APPID);
++}
+ 
+-    if (ksu_last_manager_appid == appid)
+-        mark_another_manager = true;
++void ksu_unregister_manager(u32 uid)
++{
++    struct ksu_manager_node *pos;
++    u32 appid = uid % PER_USER_RANGE;
+ 
+     spin_lock(&ksu_manager_list_write_lock);
+ 
+-    list_for_each_entry_safe (pos, tmp, &ksu_manager_appid_list, list) {
++    list_for_each_entry (pos, &ksu_manager_appid_list, list) {
+         if (pos->appid == appid) {
+             list_del_rcu(&pos->list);
+-            spin_unlock(&ksu_manager_list_write_lock);
++            if (ksu_last_manager_appid == appid)
++                reset_last_manager();
+             kfree_rcu(pos, rcu);
+-            return;
+-        }
+-
+-        if (mark_another_manager) {
+-            ksu_last_manager_appid = appid;
+-            mark_another_manager = false;
++            break;
+         }
+     }
+ 
+     spin_unlock(&ksu_manager_list_write_lock);
+-
+-    if (mark_another_manager)
+-        ksu_last_manager_appid = KSU_INVALID_APPID;
+-    return;
+ }
+ 
+ void ksu_unregister_manager_by_signature_index(u8 signature_index)
+ {
+-    struct ksu_manager_node *node, *pos, *tmp;
+-    bool mark_another_manager = false;
+-    u16 last_each_alive_appid = KSU_INVALID_APPID;
++    struct ksu_manager_node *pos, *tmp;
++    bool reset_last = false;
+ 
+     spin_lock(&ksu_manager_list_write_lock);
+ 
+     list_for_each_entry_safe (pos, tmp, &ksu_manager_appid_list, list) {
+         if (pos->signature_index == signature_index) {
+-            if (pos->appid == ksu_last_manager_appid) {
+-                mark_another_manager = true;
+-            }
+-
++            if (pos->appid == ksu_last_manager_appid)
++                reset_last = true;
+             list_del_rcu(&pos->list);
+-            spin_unlock(&ksu_manager_list_write_lock);
+             kfree_rcu(pos, rcu);
+-            return;
+         }
+-
+-        last_each_alive_appid = pos->appid;
+     }
+ 
++    if (reset_last)
++        reset_last_manager();
+     spin_unlock(&ksu_manager_list_write_lock);
+-
+-    if (mark_another_manager)
+-        ksu_last_manager_appid = last_each_alive_appid;
+-    return;
+ }
+ 
+ bool ksu_has_manager(void)
+@@ -163,41 +141,57 @@ bool ksu_has_manager(void)
+ int ksu_handle_get_managers_cmd(struct ksu_get_managers_cmd __user *arg, struct ksu_get_managers_cmd *cmd)
+ {
+     struct ksu_manager_node *pos;
+-    int count = 0;
+-    u16 max_allowed = cmd->count;
++    struct ksu_manager_entry *entries = NULL;
++    size_t entry_count = 0;
++    size_t total_count = 0;
++    int ret = 0;
++
++    if (cmd->count) {
++        entries = kvcalloc(cmd->count, sizeof(*entries), GFP_KERNEL);
++        if (!entries)
++            return -ENOMEM;
++    }
+ 
+     rcu_read_lock();
+     list_for_each_entry_rcu (pos, &ksu_manager_appid_list, list) {
+-        if (count < max_allowed) {
+-            struct ksu_manager_entry entry = { .uid = pos->appid, .signature_index = pos->signature_index };
+-
+-            void __user *dest = (void __user *)((char *)arg + sizeof(struct ksu_get_managers_cmd) +
+-                                                (count * sizeof(struct ksu_manager_entry)));
+-
+-            if (copy_to_user(dest, &entry, sizeof(entry))) {
+-                rcu_read_unlock();
+-                return -EFAULT;
+-            }
++        if (entry_count < cmd->count) {
++            entries[entry_count].uid = pos->appid;
++            entries[entry_count].signature_index = pos->signature_index;
++            entry_count++;
+         }
+-        count++;
++        total_count++;
+     }
+     rcu_read_unlock();
+ 
+-    cmd->total_count = count;
+-    return 0;
++    if (entry_count &&
++        copy_to_user((char __user *)arg + sizeof(*cmd), entries, entry_count * sizeof(*entries)))
++        ret = -EFAULT;
++    kvfree(entries);
++
++    cmd->count = entry_count;
++    cmd->total_count = min_t(size_t, total_count, U16_MAX);
++    return ret;
++}
++
++u32 ksu_get_last_manager_appid(void)
++{
++    return READ_ONCE(ksu_last_manager_appid);
+ }
+ 
+-int ksu_get_manager_signature_index_by_appid(u16 appid)
++int ksu_mark_manager(u32 uid)
+ {
+     struct ksu_manager_node *pos;
++    u32 appid = uid % PER_USER_RANGE;
++    int signature_index = -ENODATA;
+ 
+-    rcu_read_lock();
+-    list_for_each_entry_rcu (pos, &ksu_manager_appid_list, list) {
++    spin_lock(&ksu_manager_list_write_lock);
++    list_for_each_entry (pos, &ksu_manager_appid_list, list) {
+         if (pos->appid == appid) {
+-            rcu_read_unlock();
+-            return pos->signature_index;
++            WRITE_ONCE(ksu_last_manager_appid, appid);
++            signature_index = pos->signature_index;
++            break;
+         }
+     }
+-    rcu_read_unlock();
+-    return -ENODATA;
++    spin_unlock(&ksu_manager_list_write_lock);
++    return signature_index;
+ }
+diff --git a/kernel/manager/manager_identity.h b/kernel/manager/manager_identity.h
+index f4495b4..6f4d29f 100644
+--- a/kernel/manager/manager_identity.h
++++ b/kernel/manager/manager_identity.h
+@@ -11,8 +11,9 @@
+ #define KSU_SIGNATURE_INDEX_KSU_TOOLKIT 253
+ 
+ #ifdef CONFIG_KSU_DISABLE_MANAGER
+-static inline void ksu_mark_manager(u32 uid)
++static inline int ksu_mark_manager(u32 uid)
+ {
++    return -EOPNOTSUPP;
+ }
+ 
+ static inline bool is_manager(void)
+@@ -20,7 +21,7 @@ static inline bool is_manager(void)
+     return ksu_get_uid_t(current_uid()) == 0;
+ }
+ 
+-static inline bool ksu_is_manager_appid(u16 appid)
++static inline bool ksu_is_manager_appid(u32 appid)
+ {
+     return appid == 0;
+ }
+@@ -44,32 +45,22 @@ static inline void ksu_unregister_manager_by_signature_index(u8 signature_index)
+ {
+ }
+ 
+-static inline int ksu_get_manager_signature_index_by_appid(u16 appid)
+-{
+-    return -EOPNOTSUPP;
+-}
+-
+ static inline bool ksu_has_manager(void)
+ {
+     return true;
+ }
+ #else
+ #define PER_USER_RANGE 100000
+-#define KSU_INVALID_APPID -1
+-extern u16 ksu_last_manager_appid;
+-
+-static inline void ksu_mark_manager(u32 uid)
+-{
+-    ksu_last_manager_appid = uid % PER_USER_RANGE;
+-}
++#define KSU_INVALID_APPID ((u32)65535) /* Historical GET_MANAGER_APPID sentinel. */
+ 
++int ksu_mark_manager(u32 uid);
++u32 ksu_get_last_manager_appid(void);
+ extern bool is_manager(void);
+-bool ksu_is_manager_appid(u16 appid);
++bool ksu_is_manager_appid(u32 appid);
+ extern bool ksu_is_manager_uid(u32 uid);
+ extern void ksu_register_manager(u32 uid, u8 signature_index);
+ extern void ksu_unregister_manager(u32 uid);
+ extern void ksu_unregister_manager_by_signature_index(u8 signature_index);
+-extern int ksu_get_manager_signature_index_by_appid(u16 appid);
+ extern bool ksu_has_manager(void);
+ #endif
+ 
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index f6c65fc..784a348 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -357,7 +357,7 @@ void do_track_throne(void *data)
+         strncpy(data->package, package, KSU_MAX_PACKAGE_NAME);
+         list_add_tail(&data->list, &uid_list);
+ 
+-        u16 appid = res % PER_USER_RANGE;
++        u32 appid = res % PER_USER_RANGE;
+ 
+         if (appid >= FIRST_APPLICATION_UID && appid < (FIRST_APPLICATION_UID + MAX_APP_ID)) {
+             set_bit(appid - FIRST_APPLICATION_UID, curr_app_id_map);
+@@ -378,7 +378,7 @@ void do_track_throne(void *data)
+     if (bitmap_andnot(diff_map, last_app_id_map, curr_app_id_map, MAX_APP_ID)) {
+         int bit = -1;
+         while ((bit = find_next_bit(diff_map, MAX_APP_ID, bit + 1)) < MAX_APP_ID) {
+-            u16 appid = bit + FIRST_APPLICATION_UID;
++            u32 appid = bit + FIRST_APPLICATION_UID;
+             // check whether the uninstalled app is a manager.
+             // if it is, unregister its appid because it is currently invalid.
+             // if we keep it, we may grant manager privilege to an unknown app.
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 242b571..0879b64 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -350,13 +350,13 @@ static int do_uid_should_umount(void __user *arg)
+ // this api is mainly used to tell the zygisk implementation which app is the root manager.
+ // we return the last used manager's uid so it can inject ZYGISK_ENABLED=1.
+ // if the user has not opened any manager yet, we return the first registered manager.
+-// if no manager is registered, return -1 (KSU_INVALID_APPID).
++// if no manager is registered, return KSU_INVALID_APPID.
+ static int do_get_manager_appid(void __user *arg)
+ {
+     struct ksu_get_manager_appid_cmd cmd;
+ 
+ #ifndef CONFIG_KSU_DISABLE_MANAGER
+-    cmd.appid = ksu_last_manager_appid;
++    cmd.appid = ksu_get_last_manager_appid();
+ #else
+     cmd.appid = 0;
+ #endif

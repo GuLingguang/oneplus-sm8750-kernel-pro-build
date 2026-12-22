@@ -1,0 +1,83 @@
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -14,6 +14,7 @@
+ #include <linux/version.h>
+ #include <linux/fdtable.h>
+ #include <linux/statfs.h>
++#include <linux/string.h>
+ #include <linux/random.h>
+ #include <linux/kthread.h>
+ #include <linux/delay.h>
+@@ -55,6 +56,11 @@
+ 		goto out_copy_to_user;
+ 	}
+ 
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname))) {
++		info.err = -ENAMETOOLONG;
++		goto out_copy_to_user;
++	}
++
+ 	info.err = kern_path(info.target_pathname, LOOKUP_FOLLOW, &path);
+ 	if (info.err) {
+ 		SUSFS_LOGE("failed opening file '%s'\n", info.target_pathname);
+@@ -102,6 +108,11 @@
+ 
+ 	if (copy_from_user(&info, (struct st_susfs_sus_path __user*)*user_info, sizeof(info))) {
+ 		info.err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname))) {
++		info.err = -ENAMETOOLONG;
+ 		goto out_copy_to_user;
+ 	}
+ 
+@@ -324,6 +335,11 @@
+ 
+ 	if (copy_from_user(&info, (struct st_susfs_sus_kstat __user*)*user_info, sizeof(info))) {
+ 		info.err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname))) {
++		info.err = -ENAMETOOLONG;
+ 		goto out_copy_to_user;
+ 	}
+ 
+@@ -442,6 +458,11 @@
+ 		goto out_copy_to_user;
+ 	}
+ 
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname))) {
++		info.err = -ENAMETOOLONG;
++		goto out_copy_to_user;
++	}
++
+ 	new_entry = kzalloc(sizeof(struct st_susfs_sus_kstat_hlist), GFP_KERNEL);
+ 	if (!new_entry) {
+ 		info.err = -ENOMEM;
+@@ -783,6 +804,12 @@
+ 		goto out_copy_to_user;
+ 	}
+ 
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname)) ||
++	    !memchr(info.redirected_pathname, '\0', sizeof(info.redirected_pathname))) {
++		info.err = -ENAMETOOLONG;
++		goto out_copy_to_user;
++	}
++
+         if (*info.target_pathname == '\0') {
+                 info.err = -EINVAL;
+ 		SUSFS_LOGE("empty target_pathname\n");
+@@ -1097,6 +1124,11 @@
+ 
+ 	if (copy_from_user(&info, (struct st_susfs_sus_map __user*)*user_info, sizeof(info))) {
+ 		info.err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	if (!memchr(info.target_pathname, '\0', sizeof(info.target_pathname))) {
++		info.err = -ENAMETOOLONG;
+ 		goto out_copy_to_user;
+ 	}
+ 

@@ -75,6 +75,19 @@ class ConfigTests(unittest.TestCase):
     def test_explicit_profile_conflict(self):
         with self.assertRaises(p.Invalid):p.normalize({'ksu_type':'none'},'ace6-resukisu-manual-6.6')
 
+    def test_droidspaces_requires_the_locked_config_fragment(self):
+        names = ('ace6-main-release-compat-6.6', 'ace6-droidspaces-standard-6.6')
+        for name in names:
+            with self.subTest(profile=name):
+                config, profile = p.normalize({}, name)
+                lock = p.read_json(p.ROOT / 'manifests/locks' / f'{name}.lock.json')
+                lock['local_files'] = [
+                    asset for asset in lock['local_files']
+                    if asset['path'] != p.DROIDSPACES_CONFIG_FRAGMENT
+                ]
+                with self.assertRaisesRegex(p.Invalid, 'DroidSpaces config fragment'):
+                    p.validate_lock(lock, config, profile)
+
     def test_extend_inherits_standard_without_susfs(self):
         for name in ['ace6-droidspaces-extend-6.6','ace6-droidspaces-resukisu-extend-6.6']:
             config, profile = p.normalize({},name)

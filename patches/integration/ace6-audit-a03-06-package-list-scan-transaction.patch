@@ -1,0 +1,142 @@
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index 69801d2..9ffbad9 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -259,15 +259,64 @@ struct track_throne_struct {
+     unsigned int flags;
+ };
+ 
++static int read_uid_entries(struct file *fp, struct list_head *uid_list, unsigned long *app_id_map)
++{
++    /* A package name, a separator, a decimal u32 UID, then a terminator. */
++    char prefix[KSU_MAX_PACKAGE_NAME + sizeof(" 4294967295")];
++    unsigned int spaces = 0;
++    size_t len = 0;
++    loff_t pos = 0;
++    char chr;
++
++    for (;;) {
++        struct uid_data *data;
++        ssize_t count = ksu_kernel_read_compat(fp, &chr, sizeof(chr), &pos);
++        char *uid, *package;
++        u32 res, appid;
++
++        if (count < 0)
++            return count;
++        if (!count)
++            return len || list_empty(uid_list) ? -EINVAL : 0;
++        if (chr == '\0')
++            return -EINVAL;
++        if (chr != '\n') {
++            /* The remaining Android metadata can be longer than the prefix. */
++            if (spaces == 2 || (chr == ' ' && ++spaces == 2))
++                continue;
++            if (len == sizeof(prefix) - 1)
++                return -EINVAL;
++            prefix[len++] = chr;
++            continue;
++        }
++
++        prefix[len] = '\0';
++        uid = prefix;
++        package = strsep(&uid, " ");
++        if (!*package || !uid || strlen(package) >= KSU_MAX_PACKAGE_NAME || kstrtou32(uid, 10, &res))
++            return -EINVAL;
++
++        data = kzalloc(sizeof(*data), GFP_KERNEL);
++        if (!data)
++            return -ENOMEM;
++        data->uid = res;
++        strscpy(data->package, package, sizeof(data->package));
++        list_add_tail(&data->list, uid_list);
++
++        appid = res % PER_USER_RANGE;
++        if (appid >= FIRST_APPLICATION_UID && appid < FIRST_APPLICATION_UID + MAX_APP_ID)
++            set_bit(appid - FIRST_APPLICATION_UID, app_id_map);
++        spaces = 0;
++        len = 0;
++    }
++}
++
+ static void scan_throne(unsigned int flags)
+ {
+     struct list_head uid_list;
+     struct uid_data *np, *n;
+     struct file *fp;
+-    char chr = 0;
+-    loff_t pos = 0;
+-    loff_t line_start = 0;
+-    char buf[KSU_MAX_PACKAGE_NAME];
++    int ret, close_ret;
+     bool need_search = flags & TRACK_THRONE_FORCE_SEARCH_MGR;
+ 
+     // init uid list head, bitmap
+@@ -302,63 +351,13 @@ static void scan_throne(unsigned int flags)
+         }
+     }
+ 
+-    for (;;) {
+-        struct uid_data *data = NULL;
+-        ssize_t count = ksu_kernel_read_compat(fp, &chr, sizeof(chr), &pos);
+-        const char *delim = " ";
+-        char *package = NULL;
+-        char *tmp = NULL;
+-        char *uid = NULL;
+-        u32 res;
+-
+-        if (count != sizeof(chr))
+-            break;
+-        if (chr != '\n')
+-            continue;
+-
+-        count = ksu_kernel_read_compat(fp, buf, sizeof(buf) - 1, &line_start);
+-        if (count <= 0) {
+-            break;
+-        }
+-        buf[count] = '\0';
+-
+-        data = kzalloc(sizeof(struct uid_data), GFP_KERNEL);
+-        if (!data) {
+-            pr_err("track_throne: failed to allocate package entry\n");
+-            filp_close(fp, 0);
+-            goto out;
+-        }
+-
+-        tmp = buf;
+-
+-        package = strsep(&tmp, delim);
+-        uid = strsep(&tmp, delim);
+-        if (!uid || !package) {
+-            pr_err("update_uid: package or uid is NULL!\n");
+-            kfree(data);
+-            break;
+-        }
+-
+-        if (kstrtou32(uid, 10, &res)) {
+-            pr_err("update_uid: uid parse err\n");
+-            kfree(data);
+-            break;
+-        }
+-        data->uid = res;
+-        strncpy(data->package, package, KSU_MAX_PACKAGE_NAME);
+-        list_add_tail(&data->list, &uid_list);
+-
+-        u32 appid = res % PER_USER_RANGE;
+-
+-        if (appid >= FIRST_APPLICATION_UID && appid < (FIRST_APPLICATION_UID + MAX_APP_ID)) {
+-            set_bit(appid - FIRST_APPLICATION_UID, curr_app_id_map);
+-        }
+-        // reset line start
+-        line_start = pos;
++    ret = read_uid_entries(fp, &uid_list, curr_app_id_map);
++    close_ret = filp_close(fp, NULL);
++    if (ret || close_ret) {
++        pr_err("track_throne: failed to read complete package list: %d\n", ret ?: close_ret);
++        goto out;
+     }
+ 
+-    filp_close(fp, 0);
+-
+     if (flags & TRACK_THRONE_PRUNE_ONLY)
+         goto prune;
+ 

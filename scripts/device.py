@@ -6,8 +6,8 @@ is the evidence file on this host. Nothing is flashed, installed, started or
 stopped on the device. That is what makes it safe to run against a phone that
 is in daily use.
 
-The output mirrors docs/evidence/t26-runtime.json, so a run either reproduces
-that record's shape or names the field it could not fill.
+The output mirrors archive/docs/evidence/t26-runtime.json. A run either
+reproduces that record's shape or names the field it could not fill.
 
 A few checks are hard gates and set the exit code; everything else is recorded
 as observed state, including "unavailable" when the device does not answer a
@@ -51,6 +51,8 @@ PANIC_PATTERNS = (
 GETPROP_LINE = re.compile(r"^\[(?P<key>[^\]]+)\]: \[(?P<value>.*)\]$")
 KERNEL_RELEASE = re.compile(r"Linux version (?P<release>\S+)")
 CONFIG_LINE = re.compile(r"^(?P<key>CONFIG_[A-Z0-9_]+)=(?P<value>.+)$")
+BOOT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+BOOT_ID_COMMAND = "cat /proc/sys/kernel/random/boot_id"
 
 
 class DeviceError(RuntimeError):
@@ -147,7 +149,15 @@ def read_build_out(path):
             digest.update(chunk)
     if digest.hexdigest() != artifact["sha256"]:
         raise DeviceError(f"AK3 artifact hash differs from {manifest}: {artifact_path}")
-    embedded_hash = artifact_config(path, artifact["path"])
+    try:
+        with zipfile.ZipFile(artifact_path) as archive:
+            image_bytes = archive.read("Image")
+    except (zipfile.BadZipFile, KeyError, OSError) as exc:
+        raise DeviceError(f"AK3 has no readable Image: {artifact_path}") from exc
+    image_hash = hashlib.sha256(image_bytes).hexdigest()
+    if image_hash != image.get("sha256"):
+        raise DeviceError(f"AK3 Image hash differs from {manifest}: {artifact_path}")
+    embedded_hash = config_sha256(embedded_config(image_bytes))
     if not embedded_hash:
         raise DeviceError(f"AK3 Image has no readable embedded config: {artifact_path}")
     return {
@@ -155,7 +165,7 @@ def read_build_out(path):
         "config_id": data.get("config_id"),
         "lock_id": data.get("lock_id"),
         "kernel_release": data.get("build", {}).get("kernel_release"),
-        "image_sha256": image.get("sha256"),
+        "image_sha256": image_hash,
         "artifact": artifact.get("path"),
         "artifact_sha256": artifact.get("sha256"),
         "expected_kernel": data.get("resolved", {}).get("kernel_localversion"),
@@ -172,6 +182,7 @@ def collect_device(run):
         "device": props.get("ro.product.device", UNAVAILABLE),
         "target_codename": props.get("ro.product.vendor.device", UNAVAILABLE),
         "android_release": props.get("ro.build.version.release", UNAVAILABLE),
+        "rom_fingerprint": props.get("ro.build.fingerprint", UNAVAILABLE),
         "active_slot": props.get("ro.boot.slot_suffix", UNAVAILABLE),
     }
 
@@ -179,6 +190,13 @@ def collect_device(run):
 def boot_completed(run):
     """Tracked as an observation, matching the recorded T26 evidence."""
     return shell(run, "getprop sys.boot_completed") == "1"
+
+
+def read_boot_id(run):
+    value = shell(run, BOOT_ID_COMMAND)
+    if not BOOT_ID.fullmatch(value):
+        raise DeviceError("device boot ID is unavailable")
+    return value
 
 
 def collect_observations(run, profile):
@@ -204,7 +222,7 @@ def collect_observations(run, profile):
         ),
         "embedded_config": config,
         "kernel_banner_matches_artifact": (
-            None if not expected else release.startswith(expected.rstrip("+"))
+            None if not expected or release == UNAVAILABLE else release == expected
         ),
         # The banner is identical across profiles; this is what says the running
         # kernel is the one this artifact built, rather than a sibling profile.
@@ -304,7 +322,7 @@ def all_or_none(values):
     return all(known) if known else None
 
 
-def soak(run, seconds, interval):
+def soak(run, seconds, interval, expected_release):
     """Sample the same handful of facts every interval, for the given duration."""
     if seconds <= 0:
         # Same keys as a real soak, so a skipped one is not a different shape.
@@ -334,7 +352,7 @@ def soak(run, seconds, interval):
         "samples": len(samples),
         "sample_interval_seconds": interval,
         "boot_completed_stable": all(item["boot_completed"] for item in samples),
-        "kernel_release_stable": len({item["kernel_release"] for item in samples}) == 1,
+        "kernel_release_stable": all(item["kernel_release"] == expected_release for item in samples),
         "wifi_validated_stable": all_or_none([item["wifi_validated"] for item in samples]),
         "zram_visible_stable": all_or_none([item["zram_visible"] for item in samples]),
         "battery_temperature_c_range": [min(temperatures), max(temperatures)] if temperatures else None,
@@ -343,7 +361,9 @@ def soak(run, seconds, interval):
 
 
 def build_evidence(run, profile, soak_seconds, interval):
+    boot_id = read_boot_id(run)
     device = collect_device(run)
+    device["boot_id"] = boot_id
     if not boot_completed(run):
         raise DeviceError("device has not finished booting (sys.boot_completed != 1)")
     observations = collect_observations(run, profile)
@@ -359,11 +379,15 @@ def build_evidence(run, profile, soak_seconds, interval):
     last_panics = panic_matches(kernel_log)
     if last_panics:
         raise DeviceError("kernel log carries a panic/oops: " + "; ".join(last_panics[:3]))
-    stability = soak(run, soak_seconds, interval)
+    stability = soak(run, soak_seconds, interval, profile["kernel_release"])
     if stability.get("panic_or_oops_match"):
         raise DeviceError("a panic/oops appeared during the soak")
     if stability.get("samples") and not stability.get("kernel_release_stable"):
-        raise DeviceError("the kernel release changed during the soak")
+        raise DeviceError("the kernel release changed or was unavailable during the soak")
+    if stability.get("samples") and not stability.get("boot_completed_stable"):
+        raise DeviceError("boot completion was lost during the soak")
+    if read_boot_id(run) != boot_id:
+        raise DeviceError("the boot ID changed during device collection")
     # The recorded T26 evidence keeps the soak inside smoke_tests; stay with it.
     smoke["stability_soak"] = stability
     smoke["explicit_panic_or_oops_scan"] = (
@@ -397,7 +421,7 @@ def build_evidence(run, profile, soak_seconds, interval):
 
 def dry_run(profile):
     plan = [
-        "getprop", "cat /proc/version", "uname -r", "id", "zcat /proc/config.gz",
+        BOOT_ID_COMMAND, "getprop", "cat /proc/version", "uname -r", "id", "zcat /proc/config.gz",
         "ksud --version", "dumpsys wifi", "getprop gsm.network.type",
         "settings get global bluetooth_on", "dumpsys display", "getevent -pl",
         "ls -d /dev/v4l-subdev*", "dumpsys sensorservice", "lsmod", "dumpsys battery",
@@ -434,21 +458,6 @@ def config_sha256(text):
     return hashlib.sha256(text.replace("\r\n", "\n").strip().encode("utf-8")).hexdigest()
 
 
-def artifact_config(build_out, artifact_name):
-    """Pull the Image out of a packaged AK3 and hash its embedded configuration."""
-    if not artifact_name:
-        return None
-    path = Path(build_out) / artifact_name
-    if not path.is_file():
-        return None
-    try:
-        with zipfile.ZipFile(path) as archive:
-            with archive.open("Image") as image:
-                return config_sha256(embedded_config(image.read()))
-    except (zipfile.BadZipFile, KeyError, OSError):
-        return None
-
-
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -474,7 +483,7 @@ def main(argv=None):
         raise DeviceError("--build-out is required: runtime evidence is tied to an artifact")
     run = adb_runner(args.serial)
     evidence = build_evidence(run, profile, args.soak_seconds, args.interval)
-    out = args.json_out or (ROOT / "docs/evidence" /
+    out = args.json_out or (ROOT / "work/_tmp/device-acceptance" /
                             f"t26-runtime-{profile.get('name', 'profile')}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + "\n")

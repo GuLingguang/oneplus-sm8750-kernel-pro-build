@@ -1,0 +1,165 @@
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+index c6a2468..ba4eb78 100644
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -19,7 +19,6 @@ endif
+ 
+ kernelsu-objs += compat/kernel_compat.o
+ kernelsu-objs += infra/su_mount_ns.o
+-kernelsu-objs += infra/seccomp_cache.o
+ kernelsu-objs += infra/file_wrapper.o
+ kernelsu-objs += infra/event_queue.o
+ kernelsu-objs += runtime/boot_event.o
+diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
+index 8d03232..e69b220 100644
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -2,7 +2,6 @@
+ #include <linux/version.h>
+ #include <linux/slab.h>
+ #include <linux/thread_info.h>
+-#include <linux/seccomp.h>
+ #include <linux/printk.h>
+ #include <linux/sched.h>
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
+@@ -19,7 +18,6 @@
+ #include "hook/setuid_hook.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "manager/manager_identity.h"
+-#include "infra/seccomp_cache.h"
+ #include "supercall/supercall.h"
+ #ifdef CONFIG_KSU_TRACEPOINT_HOOK
+ #include "hook/tp_marker.h"
+@@ -113,21 +111,8 @@ static int handle_zygote_next_setresuid(uid_t new_uid)
+         goto do_susfs_work;
+     }
+ 
+-    // - Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
+-    if (ksu_is_allow_uid_for_current(new_uid)) {
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {
+-            spin_lock_irq(&current->sighand->siglock);
+-            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+-            spin_unlock_irq(&current->sighand->siglock);
+-        }
+-#else
+-        disable_seccomp();
+-#endif
+-        return 0;
+-    }
+-
+-    susfs_set_current_proc_no_su();
++    if (!ksu_is_allow_uid_for_current(new_uid))
++        susfs_set_current_proc_no_su();
+     return 0;
+ 
+ do_susfs_work: {
+@@ -162,15 +147,6 @@ int ksu_handle_setuid(uid_t new_uid, uid_t old_uid)
+     }
+ 
+     if (ksu_is_allow_uid_for_current(new_uid)) {
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-        if (current->seccomp.mode == SECCOMP_MODE_FILTER && current->seccomp.filter) {
+-            spin_lock_irq(&current->sighand->siglock);
+-            ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
+-            spin_unlock_irq(&current->sighand->siglock);
+-        }
+-#else
+-        disable_seccomp();
+-#endif
+         ksu_clear_current_proc_unprivillege();
+         int signature_index = ksu_mark_manager(new_uid);
+         if (signature_index >= 0) {
+diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
+deleted file mode 100644
+index 56ec5e5..0000000
+--- a/kernel/infra/seccomp_cache.c
++++ /dev/null
+@@ -1,67 +0,0 @@
+-#include <linux/version.h>
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-#include <linux/fs.h>
+-#include <linux/sched/task.h>
+-#include <linux/uaccess.h>
+-#include <linux/filter.h>
+-#include <linux/seccomp.h>
+-#include "klog.h" // IWYU pragma: keep
+-#include "infra/seccomp_cache.h"
+-
+-struct action_cache {
+-    DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
+-#ifdef SECCOMP_ARCH_COMPAT
+-    DECLARE_BITMAP(allow_compat, SECCOMP_ARCH_COMPAT_NR);
+-#endif
+-};
+-
+-struct seccomp_filter {
+-    refcount_t refs;
+-    refcount_t users;
+-    bool log;
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+-    bool wait_killable_recv;
+-#endif
+-    struct action_cache cache;
+-    struct seccomp_filter *prev;
+-    struct bpf_prog *prog;
+-    struct notification *notif;
+-    struct mutex notify_lock;
+-    wait_queue_head_t wqh;
+-};
+-
+-void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)
+-{
+-    if (!filter) {
+-        return;
+-    }
+-
+-    if (nr >= 0 && nr < SECCOMP_ARCH_NATIVE_NR) {
+-        clear_bit(nr, filter->cache.allow_native);
+-    }
+-
+-#ifdef SECCOMP_ARCH_COMPAT
+-    if (nr >= 0 && nr < SECCOMP_ARCH_COMPAT_NR) {
+-        clear_bit(nr, filter->cache.allow_compat);
+-    }
+-#endif
+-}
+-
+-void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
+-{
+-    if (!filter) {
+-        return;
+-    }
+-
+-    if (nr >= 0 && nr < SECCOMP_ARCH_NATIVE_NR) {
+-        set_bit(nr, filter->cache.allow_native);
+-    }
+-
+-#ifdef SECCOMP_ARCH_COMPAT
+-    if (nr >= 0 && nr < SECCOMP_ARCH_COMPAT_NR) {
+-        set_bit(nr, filter->cache.allow_compat);
+-    }
+-#endif
+-}
+-#endif
+\ No newline at end of file
+diff --git a/kernel/infra/seccomp_cache.h b/kernel/infra/seccomp_cache.h
+deleted file mode 100644
+index 46d9d0d..0000000
+--- a/kernel/infra/seccomp_cache.h
++++ /dev/null
+@@ -1,12 +0,0 @@
+-#ifndef __KSU_H_SECCOMP_CACHE
+-#define __KSU_H_SECCOMP_CACHE
+-
+-#include <linux/fs.h>
+-#include <linux/version.h>
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-extern void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr);
+-extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr);
+-#endif
+-
+-#endif
+\ No newline at end of file

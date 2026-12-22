@@ -21,12 +21,14 @@ GETPROP = """[ro.product.model]: [PLQ110]
 [ro.product.device]: [OP6113L1]
 [ro.product.vendor.device]: [ktm]
 [ro.build.version.release]: [16]
+[ro.build.fingerprint]: [OnePlus/PLQ110/OP6113L1:16/test:user/release-keys]
 [ro.boot.slot_suffix]: [_a]
 [sys.boot_completed]: [1]
 """
 
 PROC_VERSION = ("Linux version 6.6.142-4k-gcb967c26c2c5+ (build@host) "
                 "(Android clang) #1 SMP PREEMPT Tue Aug 18 16:57:28 UTC 2026\n")
+BOOT_ID = '9803df26-0a71-4019-8400-12b8d938b55c'
 
 CONFIG = """#
 CONFIG_KSU=y
@@ -85,6 +87,7 @@ def fake_device(overrides=None):
     answers = {
         'getprop': GETPROP,
         'getprop sys.boot_completed': '1',
+        d.BOOT_ID_COMMAND: BOOT_ID,
         'cat /proc/version': PROC_VERSION,
         'uname -r': '6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k',
         'id': 'uid=0(root) gid=0(root) context=u:r:ksu:s0',
@@ -118,7 +121,7 @@ PROFILE = {
 }
 
 RECORDED_SHAPE = json.loads(
-    (d.ROOT / 'docs/evidence/t26-runtime.json').read_text()
+    (d.ROOT / 'archive/docs/evidence/t26-runtime.json').read_text()
 )
 
 
@@ -171,9 +174,38 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(evidence['observations']['running_config_matches_artifact'])
 
     def test_wrong_kernel_banner_is_a_hard_failure(self):
-        run = fake_device({'cat /proc/version': 'Linux version 6.6.1-test'})
-        with self.assertRaisesRegex(d.DeviceError, 'banner'):
+        for release in ('6.6.1-test', PROFILE['kernel_release'] + '-other'):
+            with self.subTest(release=release):
+                run = fake_device({'cat /proc/version': f'Linux version {release}'})
+                with self.assertRaisesRegex(d.DeviceError, 'banner'):
+                    d.build_evidence(run, PROFILE, soak_seconds=0, interval=1)
+
+    def test_missing_boot_id_is_a_hard_failure(self):
+        run = fake_device({d.BOOT_ID_COMMAND: d.UNAVAILABLE})
+        with self.assertRaisesRegex(d.DeviceError, 'boot ID is unavailable'):
             d.build_evidence(run, PROFILE, soak_seconds=0, interval=1)
+
+    def test_same_release_from_a_different_boot_is_rejected(self):
+        base = fake_device()
+        boot_ids = iter([BOOT_ID, '9803df26-0a71-4019-8400-12b8d938b55d'])
+
+        def run(args, timeout=30):
+            return next(boot_ids) if args[-1] == d.BOOT_ID_COMMAND else base(args, timeout)
+
+        with self.assertRaisesRegex(d.DeviceError, 'boot ID changed'):
+            d.build_evidence(run, PROFILE, soak_seconds=0, interval=1)
+
+    def test_first_soak_sample_must_match_the_admitted_kernel(self):
+        base = fake_device()
+        for invalid in (d.UNAVAILABLE, 'Linux version 6.6.1-test'):
+            with self.subTest(version=invalid):
+                releases = iter([PROC_VERSION, invalid])
+
+                def run(args, timeout=30):
+                    return next(releases) if args[-1] == 'cat /proc/version' else base(args, timeout)
+
+                with self.assertRaisesRegex(d.DeviceError, 'kernel release changed or was unavailable'):
+                    d.build_evidence(run, PROFILE, soak_seconds=1, interval=2)
 
     def test_unrooted_device_does_not_claim_root(self):
         profile = dict(PROFILE, ksu_type='none')
@@ -190,6 +222,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(observations['kernel_banner_matches_artifact'])
         self.assertTrue(observations['spoof_uname_observed'])
         self.assertEqual(observations['embedded_config']['CONFIG_KSU_SUSFS'], 'y')
+        self.assertEqual(evidence['device']['boot_id'], BOOT_ID)
 
     def test_a_device_that_has_not_booted_is_a_hard_failure(self):
         run = fake_device({'getprop sys.boot_completed': '0'})
@@ -211,7 +244,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(d.sample(run)['zram_visible'])
 
     def test_soak_counts_its_samples(self):
-        stability = d.soak(fake_device(), seconds=2, interval=1)
+        stability = d.soak(fake_device(), seconds=2, interval=1, expected_release=PROFILE['kernel_release'])
         self.assertGreaterEqual(stability['samples'], 2)
         self.assertTrue(stability['boot_completed_stable'])
         self.assertTrue(stability['kernel_release_stable'])
@@ -230,24 +263,29 @@ class BuildOutTests(unittest.TestCase):
 
         compressor = zlib.compressobj(9, zlib.DEFLATED, 16 + 15)
         compressed = compressor.compress(CONFIG.encode()) + compressor.flush()
+        image = d.IKCFG_MARK + compressed
         manifest = {
             'profile': 'ace6-minimal-6.6',
             'config_id': 'a' * 64,
             'lock_id': 'b' * 64,
             'build': {'kernel_release': '6.6.142-4k-gcb967c26c2c5+',
-                      'image': {'sha256': 'c' * 64}},
+                      'image': {'sha256': hashlib.sha256(image).hexdigest()}},
             'resolved': {'kernel_localversion': '-4k-gcb967c26c2c5'},
             'artifacts': [{'kind': 'ak3', 'path': 'Kernel-x.zip'}],
         }
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'Kernel-x.zip'
             with zipfile.ZipFile(archive, 'w') as z:
-                z.writestr('Image', d.IKCFG_MARK + compressed)
+                z.writestr('Image', image)
             manifest['artifacts'][0]['sha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
             path = Path(tmp) / 'build-manifest.json'
             path.write_text(json.dumps(manifest))
             profile = d.read_build_out(Path(tmp))
             self.assertEqual(profile['config_sha256'], d.config_sha256(CONFIG))
+            manifest['build']['image']['sha256'] = 'c' * 64
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(d.DeviceError, 'AK3 Image hash differs'):
+                d.read_build_out(Path(tmp))
             manifest['artifacts'][0]['sha256'] = 'd' * 64
             path.write_text(json.dumps(manifest))
             with self.assertRaisesRegex(d.DeviceError, 'hash differs'):

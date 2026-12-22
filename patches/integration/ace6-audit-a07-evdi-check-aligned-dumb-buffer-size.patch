@@ -1,0 +1,53 @@
+--- a/drivers/gpu/drm/evdi/evdi_gem.c
++++ b/drivers/gpu/drm/evdi/evdi_gem.c
+@@ -18,6 +18,7 @@
+ #include <linux/vmalloc.h>
+ #include <linux/version.h>
+ #include <linux/mm.h>
++#include <linux/overflow.h>
+ #if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+ #include <linux/iosys-map.h>
+ #endif
+@@ -172,10 +173,9 @@
+ 	return 0;
+ }
+ 
+-static int evdi_align_pitch(int width, int cpp)
+-{
+-	int aligned = width;
+-	int pitch_mask = 0;
++static u64 evdi_align_pitch(u32 width, u32 cpp)
++{
++	u32 pitch_mask = 0;
+ 
+ 	switch (cpp) {
+ 	case 1:
+@@ -190,16 +190,23 @@
+ 		break;
+ 	}
+ 
+-	aligned += pitch_mask;
+-	aligned &= ~pitch_mask;
+-	return aligned * cpp;
++	return round_up((u64)width, pitch_mask + 1) * cpp;
+ }
+ 
+ int evdi_dumb_create(struct drm_file *file, struct drm_device *dev,
+ 		     struct drm_mode_create_dumb *args)
+ {
+-	args->pitch = evdi_align_pitch(args->width, DIV_ROUND_UP(args->bpp, 8));
+-	args->size = args->pitch * args->height;
++	u64 pitch = evdi_align_pitch(args->width, DIV_ROUND_UP(args->bpp, 8));
++	u32 size;
++
++	/* DRM core checks the raw size before EVDI aligns the pitch. */
++	if (pitch > U32_MAX ||
++	    check_mul_overflow((u32)pitch, args->height, &size) ||
++	    !PAGE_ALIGN(size))
++		return -EINVAL;
++
++	args->pitch = pitch;
++	args->size = size;
+ 	return evdi_gem_create(file, dev, args->size, &args->handle);
+ }
+ 

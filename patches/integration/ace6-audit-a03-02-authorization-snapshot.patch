@@ -1,0 +1,198 @@
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+index 4fd6434..2d6c108 100644
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -282,6 +282,13 @@ static long ksu_handle_execve_sucompat_common_internal(const char __user **filen
+     fd_install(tmp_fd, ksud_file);
+ 
+     pending_sucompat = ksu_sulog_capture_sucompat_tracepoint(*filename_user, argv_user, GFP_KERNEL);
++    ret = escape_with_root_profile();
++    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
++    if (ret) {
++        ksu_close_fd(tmp_fd);
++        return ret;
++    }
++
+     // execve(file, argv, environ)
+     // execveat(fd, file, argv, environ, flags)
+     orig_regs[0] = regs->__PT_PARM1_REG;
+@@ -295,12 +302,6 @@ static long ksu_handle_execve_sucompat_common_internal(const char __user **filen
+     regs->__PT_PARM2_REG = empty_user_path();
+     regs->__PT_PARM1_REG = tmp_fd;
+ 
+-    ret = escape_with_root_profile();
+-    if (ret) {
+-        pr_err("escape_with_root_profile failed: %ld\n", ret);
+-    }
+-    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
+-
+     ret = ksu_syscall_table[__NR_execveat](regs);
+     if (ret < 0) {
+         ksu_close_fd(tmp_fd);
+@@ -338,6 +339,7 @@ static inline int do_ksu_handle_execveat_sucompat(int *fd, const char *filename,
+     struct ksu_sulog_pending_event *pending_sucompat = NULL;
+     struct path kpath;
+     bool is_allowed = ksu_is_allow_uid_for_current(ksu_get_uid_t(current_uid()));
++    int ret;
+ 
+ #ifdef KSU_COMPAT_USE_STATIC_KEY
+     // Yep, maybe someusers love turn off sucompat <- idk how they managed to keep using it
+@@ -359,22 +361,22 @@ static inline int do_ksu_handle_execveat_sucompat(int *fd, const char *filename,
+ 
+     pr_info("do_execveat_common su found\n");
+ 
+-    escape_with_root_profile();
+-
+     pending_sucompat = ksu_sulog_capture_sucompat_manual(filename, *argv, GFP_KERNEL);
++    ret = escape_with_root_profile();
++    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
++    if (ret)
++        return ret;
+ 
+     // We are only check ksud exists
+     // In manual hook, we can't try exec ksud, and detect exec success or not
+     if (kern_path(KSUD_PATH, LOOKUP_FOLLOW, &kpath)) {
+         pr_info("sucompat: /data/adb/ksud not found, fallback to /system/bin/sh");
+         memcpy((void *)filename, sh_path, sizeof(sh_path));
+-        goto out;
++        return 0;
+     }
+ 
+     path_put(&kpath);
+     memcpy((void *)filename, ksud_path, sizeof(ksud_path));
+-out:
+-    ksu_sulog_emit_pending(pending_sucompat, 0, GFP_KERNEL);
+     return 0;
+ }
+ 
+diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
+index c3284d8..e0d69d6 100644
+--- a/kernel/policy/allowlist.c
++++ b/kernel/policy/allowlist.c
+@@ -354,27 +354,35 @@ void ksu_put_app_profile(struct app_profile *profile)
+ 
+ struct root_profile *ksu_get_root_profile(uid_t uid)
+ {
++    if (unlikely(uid == 0))
++        return is_ksu_domain() ? &default_root_profile : NULL;
++
++    if (forbid_system_uid(uid))
++        return NULL;
++
+ #ifdef CONFIG_KSU_DISABLE_POLICY
+-    (void)uid;
+-    return &default_root_profile;
++    return __ksu_is_allow_uid(uid) ? &default_root_profile : NULL;
+ #else
+     struct perm_data *p = NULL;
+-    struct root_profile *res;
++    struct root_profile *res = NULL;
+ 
+     rcu_read_lock();
+     if (ksu_is_manager_uid(uid)) {
+-        goto use_default;
++        res = &default_root_profile;
++        goto out;
+     }
+ 
+     if (unlikely(allow_shell && uid == SHELL_UID)) {
+-        goto use_default;
++        res = &default_root_profile;
++        goto out;
+     }
+ 
+ retry:
+-    res = NULL;
+     hash_for_each_possible_rcu (allow_list, p, list, uid) {
+         if (uid == p->profile.curr_uid && p->profile.allow_su) {
+-            if (!p->profile.rp_config.use_default) {
++            if (p->profile.rp_config.use_default) {
++                res = &default_root_profile;
++            } else {
+                 if (!kref_get_unless_zero(&p->ref)) {
+                     goto retry;
+                 }
+@@ -384,11 +392,7 @@ retry:
+         }
+     }
+ 
+-    if (unlikely(!res)) {
+-    use_default:
+-        res = &default_root_profile;
+-    }
+-
++out:
+     rcu_read_unlock();
+     return res;
+ #endif
+diff --git a/kernel/policy/allowlist.h b/kernel/policy/allowlist.h
+index 044e395..03f596d 100644
+--- a/kernel/policy/allowlist.h
++++ b/kernel/policy/allowlist.h
+@@ -40,6 +40,7 @@ void ksu_put_app_profile(struct app_profile *);
+ int ksu_set_app_profile(struct app_profile *);
+ 
+ bool ksu_uid_should_umount(uid_t uid);
++// Returns NULL if the UID has no current grant. A custom profile holds a reference.
+ struct root_profile *ksu_get_root_profile(uid_t uid);
+ // only used to put the root_profile returned by ksu_get_root_profile
+ void ksu_put_root_profile(struct root_profile *);
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+index d9acd8e..d58f449 100644
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -165,23 +165,26 @@ int escape_with_root_profile(void)
+     struct root_profile *profile = NULL;
+     struct user_struct *new_user;
+ 
+-    cred = prepare_creds();
+-    if (!cred) {
+-        pr_warn("prepare_creds failed!\n");
+-        return -ENOMEM;
+-    }
+-
+     if (ksu_get_uid_t(current_euid()) == 0) {
+         pr_warn("Already root, don't escape!\n");
+-        goto out_abort_creds;
++        return 0;
+     }
+ 
+     if (test_thread_flag(TIF_KSU_DISABLE_ESCAPE_WITH_ROOT)) {
+         pr_warn("TIF_KSU_DISABLE_ESCAPE_WITH_ROOT found, don't escape!\n");
+-        goto out_abort_creds;
++        return -EPERM;
+     }
+ 
+-    profile = ksu_get_root_profile(ksu_get_uid_t(cred->uid));
++    profile = ksu_get_root_profile(ksu_get_uid_t(current_uid()));
++    if (!profile)
++        return -EPERM;
++
++    cred = prepare_creds();
++    if (!cred) {
++        pr_warn("prepare_creds failed!\n");
++        ret = -ENOMEM;
++        goto out_put_profile;
++    }
+ 
+     ksu_get_uid_t(cred->uid) = profile->uid;
+     ksu_get_uid_t(cred->suid) = profile->uid;
+@@ -259,9 +262,9 @@ int escape_with_root_profile(void)
+     return 0;
+ 
+ out_abort_creds:
+-    if (profile)
+-        ksu_put_root_profile(profile);
+     abort_creds(cred);
++out_put_profile:
++    ksu_put_root_profile(profile);
+     return ret;
+ }
+ 
+@@ -292,4 +295,4 @@ void __init ksu_app_profile_init(void)
+     has_call_to_spin_lock = scan_call_to(seccomp_filter_release_sym, size, raw_spin_lock_irq_sym) != NULL;
+     pr_info("seccomp_filter_release has_call_to_spin_lock = %d\n", has_call_to_spin_lock);
+ #endif
+-}
+\ No newline at end of file
++}

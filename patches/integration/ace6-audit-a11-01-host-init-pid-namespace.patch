@@ -1,0 +1,22 @@
+diff --git a/kernel/compat/kernel_compat.c b/kernel/compat/kernel_compat.c
+--- a/kernel/compat/kernel_compat.c
++++ b/kernel/compat/kernel_compat.c
+@@ -146,6 +146,7 @@
+ // this feature include in 3.5, but from my test, we no need that for 3.5-
+ // directly call is enough
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+ #include <linux/pid.h>
++#include <linux/pid_namespace.h>
+ #include <linux/rcupdate.h>
+ #include <linux/task_work.h>
+@@ -170,8 +171,9 @@ int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+     struct ksu_task_work_struct *tw;
+     int ret;
+ 
++    /* These callbacks operate on host state. */
+     rcu_read_lock();
+-    tsk = get_pid_task(find_vpid(1), PIDTYPE_PID);
++    tsk = get_pid_task(find_pid_ns(1, &init_pid_ns), PIDTYPE_PID);
+     rcu_read_unlock();
+     if (!tsk) {
+         pr_err("ksu run in init find init task err\n");

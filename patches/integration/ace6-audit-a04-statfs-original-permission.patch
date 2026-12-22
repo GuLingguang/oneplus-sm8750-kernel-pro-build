@@ -1,0 +1,45 @@
+--- a/fs/statfs.c
++++ b/fs/statfs.c
+@@ -95,6 +95,15 @@
+ extern int susfs_open_redirect_spoof_vfs_statfs(struct inode *inode, struct kstatfs *buf);
+ #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 
++#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)
++static int statfs_check_original_dentry(struct dentry *dentry)
++{
++	if (!dentry->d_sb->s_op->statfs)
++		return -ENOSYS;
++	return security_sb_statfs(dentry);
++}
++#endif
++
+ int vfs_statfs(const struct path *path, struct kstatfs *buf)
+ {
+ 	int error;
+@@ -105,8 +114,14 @@
+ 	struct inode *inode = path->dentry->d_inode;
+ 
+ 	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
+-		if (susfs_open_redirect_spoof_vfs_statfs(inode, buf))
++		struct kstatfs redirected_stat;
++
++		if (susfs_open_redirect_spoof_vfs_statfs(inode, &redirected_stat))
+ 			goto orig_flow;
++		error = statfs_check_original_dentry(path->dentry);
++		if (error)
++			return error;
++		*buf = redirected_stat;
+ 		return 0;
+ 	}
+ #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+@@ -119,7 +134,9 @@
+ 			mntput(no_sus_vfsmnt);
+ 			goto orig_flow;
+ 		}
+-		error = statfs_by_dentry(no_sus_vfsmnt->mnt_root, buf);
++		error = statfs_check_original_dentry(path->dentry);
++		if (!error)
++			error = statfs_by_dentry(no_sus_vfsmnt->mnt_root, buf);
+ 		if (!error)
+ 			buf->f_flags = calculate_f_flags(no_sus_vfsmnt);
+ 		dput(no_sus_vfsmnt->mnt_root);

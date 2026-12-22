@@ -21,6 +21,7 @@ PATH_VALIDATION_ROOT = ROOT / "work" / "_tmp" / "path-validation"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 MAIN_RELEASE_PROFILE = "ace6-main-release-compat-6.6"
+DROIDSPACES_CONFIG_FRAGMENT = "config/config_droidspaces_standard_6.6.fragment"
 EVDI_DESTINATIONS = frozenset(
     "drivers/gpu/drm/evdi/" + path
     for path in (
@@ -270,6 +271,9 @@ def validate_lock(lock, config, p, root=ROOT):
         require(path.is_file() and file_hash(path) == asset["sha256"], f"local hash mismatch: {asset['path']}")
     inventory = {a["path"]: a["sha256"] for a in lock["local_files"]}
     require(len(inventory) == len(lock["local_files"]), "duplicate local inventory entry")
+    if f["droidspaces"] in ("standard", "extend"):
+        require(DROIDSPACES_CONFIG_FRAGMENT in inventory,
+                f"DroidSpaces config fragment is missing from the lock: {DROIDSPACES_CONFIG_FRAGMENT}")
     for step in lock["steps"]:
         require(step["source"] in lock["sources"], "step references missing source")
         require(step["layer"] in ("upstream", "integration", "feature"), "invalid patch layer")
