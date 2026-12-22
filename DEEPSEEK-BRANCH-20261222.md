@@ -11,9 +11,10 @@
 - 本次只新增并提交本文件 `DEEPSEEK-BRANCH-20261222.md`；提交信息以 `[DeepSeek]` 开头，并带 `AI-Author: DeepSeek (DSH)` trailer。
 - 按仓库配置使用 SSH 签名：`commit.gpgsign=true`、`gpg.format=ssh`、`user.signingkey=/home/gulingguang/.ssh/id_ed25519_signing.pub`、`gpg.ssh.allowedsignersfile=.git/ace6-allowed-signers`。
 
-## 脏工作树（原样保留）
+## 预存未提交工作（已快照提交）
 - 分支建立时 `ace6-repo` 已有 130 项未提交改动：84 `D`、20 `M`、26 `??`；其中包含被 profile 锁引用的未跟踪补丁、归档、booted-kernel 公钥、`tests/test_ak3.py` 等（依据 2026-12-20 审计报告与 `git status`）。
-- 本次未清理、未 reset、未 stash、未切换分支；这 130 项脏状态仍留在工作树且未提交。提交前索引为空；本次仅 `git add -- DEEPSEEK-BRANCH-20261222.md`，未 add 其他脏项。
+- 2026-12-22 主代理在未改写内容的前提下，将这批预存改动快照提交为本分支提交 `9b6ddf3`（`[DeepSeek] snapshot: preserve pre-existing uncommitted Ace6 work`）；工作树现在干净。这些改动早于 DeepSeek 分支，不是 DeepSeek 新编写，也不代表已验证或发布。
+- 旧分支 `refactor/ace6-profile-build` 仍指向 `090d10f`；此前 1d78d11 的分支记录仍保留；本次快照仅保存原有工作，未 reset/stash/清理。
 
 ## 外部交接与 A19 条件接收
 - 外部交接文件：`/home/gulingguang/git/workspace/ace6/HANDOFF-20261220-DSH.md`（2026-12-22 新建）。
