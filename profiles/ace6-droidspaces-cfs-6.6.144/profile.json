@@ -1,0 +1,25 @@
+{
+  "name": "ace6-droidspaces-cfs-6.6.144",
+  "extends": null,
+  "hook_mode": "none",
+  "features": {
+    "ksu_type": "none",
+    "susfs": false,
+    "droidspaces": "standard",
+    "rekernel": false
+  },
+  "capabilities": [
+    "kernel-source",
+    "droidspaces-standard",
+    "candidate-6.6.144",
+    "cfs-bandwidth"
+  ],
+  "blockers": [],
+  "experimental": true,
+  "status": {
+    "code": "candidate-registration",
+    "contract": "registration-draft",
+    "build": "offline-6.6.144-candidate-built",
+    "runtime": "qemu-smoke-only"
+  }
+}

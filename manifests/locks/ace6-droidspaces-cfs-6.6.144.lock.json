@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "profile": "ace6-droidspaces-cfs-6.6.144",
+  "profile_sha256": "2af0a8e33282938f8f87c54c421d7c6cabe72cf6ac55a973dbc572d11ab9d375",
+  "hook_mode": "none",
+  "sources": {
+    "kernel": {
+      "url": "https://github.com/Ace6-Development/android_kernel_oneplus_sm8750.git",
+      "reference": "ai/deepseek/20261222-mainlines",
+      "commit": "958bb7e7fd367c1892da725c19c003c513b052f9",
+      "directory": "src"
+    },
+    "modules": {
+      "url": "https://github.com/LineageOS/android_kernel_oneplus_sm8750-modules.git",
+      "reference": "pinned-6e-base-e05c031",
+      "commit": "e05c031ce1512477f2d5db7bfa26a859adfcfbc7",
+      "directory": "sm8750-modules"
+    },
+    "devicetrees": {
+      "url": "https://github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees.git",
+      "reference": "pinned-6e-base-2f46fad8",
+      "commit": "2f46fad8ad309266de2405666016f8e0679883d5",
+      "directory": "sm8750-devicetrees"
+    }
+  },
+  "local_files": [
+    {
+      "path": "archive/docs/6.6.144-cfs-candidate.md",
+      "sha256": "6dd6ab57aec1d7296fe4e9663437cf341e5ef1e2e7ce63c6377132e348e265bb"
+    },
+    {
+      "path": "config/candidate-6.6.144-cfs-bandwidth.config",
+      "sha256": "47b27ef1d11ddf35c63f1531eef51dc5071023757b5a8d4d80d6d4204fc2a4bc"
+    },
+    {
+      "path": "config/config_droidspaces_standard_6.6.fragment",
+      "sha256": "e674ffc5d4e3f81b4034c319d67d946d8a9203f43d0bb102fa09319795232e59"
+    }
+  ],
+  "steps": [],
+  "resources": {
+    "clang": {
+      "version": "AOSP Clang 21.0.0 r563880c",
+      "url": "https://github.com/GuLingguang/oneplus-sm8750-kernel-pro-build/releases/download/toolchain-AOSP-Clang-21.0.0-r563880c/clang-r563880c.tar.gz",
+      "sha256": "ee099045b1323087e0c1d3962d1d8c582fcdef45986976b82886a6177f142763",
+      "size": 1161295162,
+      "verification": "digest supplied by GitHub Release API; archive not downloaded in M1"
+    },
+    "actions": {
+      "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
+      "actions/cache": "caa296126883cff596d87d8935842f9db880ef25",
+      "actions/upload-artifact": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "actions/download-artifact": "d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "actions/github-script": "f28e40c7f34bde8b3046d885e986cb6290c5673b"
+    },
+    "candidate_6_6_144": {
+      "status": "registration-draft",
+      "kernel": {
+        "repo": ".scratch/a19-ktm-kernel24-20261215",
+        "branch": "ai/deepseek/20261222-mainlines",
+        "head": "958bb7e7fd367c1892da725c19c003c513b052f9",
+        "base_commit": "01ee97578159bc9cb2a60f559d20510ce33add6a",
+        "build_source_commit": "a834377f12393f77296f466be72245a78323e058",
+        "final_candidate_record_commit": "6b3a1a1c39b9926157adfa5b22c70a4ab10ad053",
+        "validation_record_commit": "958bb7e7fd367c1892da725c19c003c513b052f9",
+        "commit_count": 17,
+        "commit_chain": [
+          {
+            "commit": "83540c8cd955f3c2123bcd7289a890c1f294e9fd",
+            "subject": "[DeepSeek] baseline: import 6.6.144 kernel tree a17fefb6"
+          },
+          {
+            "commit": "e49b99acc188f4f5a4014f9eda431d04afcce23f",
+            "subject": "[DeepSeek] baseline: restore 6e candidate source (GHSM v2 + cert length fix)"
+          },
+          {
+            "commit": "5d43692ff5b07c4595b1848b1d77f67bd72542d1",
+            "subject": "[DeepSeek] drm/evdi: keep remaining head vblank alive after one head disconnects"
+          },
+          {
+            "commit": "08070de59bd5921fcef56e2c097494d3ce94d542",
+            "subject": "[DeepSeek] docs: record 6.6.144 baseline, 6e source restore, and EVDI fix verification"
+          },
+          {
+            "commit": "7eedbb6ce35b0fa0c4c6b9b4777538abad21fca7",
+            "subject": "[DeepSeek] zram: reset the writeback budget on device reset"
+          },
+          {
+            "commit": "cbc66e15952e9c8849e82070d3c1f5c5c2730927",
+            "subject": "[DeepSeek] ntsync: use standard misc device registration"
+          },
+          {
+            "commit": "0487566ffbc28374e5f36cf3aa0b0aa8b9ad22fa",
+            "subject": "[DeepSeek] zram: do not mark a partially recompressible object incompressible"
+          },
+          {
+            "commit": "eb4dff0a9f212a70f573269e5782c62eb10d4be0",
+            "subject": "[DeepSeek] sched: move sysv_sem/sysv_shm into Android KABI reserve 6-8"
+          },
+          {
+            "commit": "d571aedb34e31fa300507eaf805e9b70b03fe127",
+            "subject": "[DeepSeek] provenance: archive the 6e restore patches and rebuild chain"
+          },
+          {
+            "commit": "4f547b84433d043c7dc5ed98016999b51dc8e081",
+            "subject": "[DeepSeek] docs: update 6.6.144 mainline status (A06/A08/kABI/provenance)"
+          },
+          {
+            "commit": "a5c6b872ed462958e283ae19c09c99bb34031d20",
+            "subject": "[DeepSeek] cfs: record CFS_BANDWIDTH offline validation and fragment"
+          },
+          {
+            "commit": "30bcba754fe1c187d55e4741a6f473df1dbeb01e",
+            "subject": "[DeepSeek] docs: record CFS_BANDWIDTH validation in the mainline status"
+          },
+          {
+            "commit": "52c53dc2a965599ab7c21aab5497d6215f8f1a12",
+            "subject": "[DeepSeek] validation: record A08 runtime A/B, A06 policy probe, and kABI impact"
+          },
+          {
+            "commit": "81fabd49180d9b2c74adcd7f2ec42341e97fd177",
+            "subject": "[DeepSeek] config: enable CFS_BANDWIDTH in the 6e candidate configuration"
+          },
+          {
+            "commit": "a834377f12393f77296f466be72245a78323e058",
+            "subject": "[DeepSeek] Revert \"sched: move sysv_sem/sysv_shm into Android KABI reserve 6-8\""
+          },
+          {
+            "commit": "6b3a1a1c39b9926157adfa5b22c70a4ab10ad053",
+            "subject": "[DeepSeek] final: record rebuilt 6e CFS candidate (Image + 595 modules) and verification"
+          },
+          {
+            "commit": "958bb7e7fd367c1892da725c19c003c513b052f9",
+            "subject": "[DeepSeek] validation: verify cgroup v2 cpu.max throttling on the 6e CFS candidate"
+          }
+        ]
+      },
+      "config": {
+        "path": "config/candidate-6.6.144-cfs-bandwidth.config",
+        "sha256": "47b27ef1d11ddf35c63f1531eef51dc5071023757b5a8d4d80d6d4204fc2a4bc",
+        "base_config_path": ".scratch/ktm144-ace02-ghsm-MVoG695U/candidate-final/.config",
+        "base_config_sha256": "6aaa6ad8c8420ff7df8bdeec75b95ab5e0aa905f8e32ba95829756aeb4411df0",
+        "diff": "only CONFIG_CFS_BANDWIDTH=y (olddefconfig exit 0)",
+        "cfs_bandwidth": true,
+        "kabi_hunk": "eb4dff0a9f21 reverted by a834377f1239; include/linux/sched.h equals pre-hunk a5d97228... (native sysvsem/sysvshm layout)"
+      },
+      "image": {
+        "sha256": "c7a3d10b94a1f7532f90f1ace053f743f0e369aff2174526743cbf604941fb5d",
+        "size": 37874176,
+        "banner": "6.6.144-4k-ace6-main2-144",
+        "path": "/home/gulingguang/git/worktrees/ace6-mainline-20261222/build/final-6e-cfs/board-build/arch/arm64/boot/Image"
+      },
+      "modules": {
+        "count": 595,
+        "in_tree": 431,
+        "external": 164,
+        "manifest_sha256": "72c79ed56693c815a12b6d3ca1c3506ba3acda1ebb2a23590de5966917f8172e",
+        "manifest_path": "/home/gulingguang/git/worktrees/ace6-mainline-20261222/build/final-6e-cfs/logs/final-modules.sha256",
+        "manifest_branch_path": "ace6-mainline/final-candidate-6e-cfs/modules.sha256"
+      },
+      "abi": {
+        "vmlinux_exports": 16825,
+        "crc_changed_vs_6e": 163,
+        "module_layout_crc": "a9a5ed83",
+        "kabi_hunk_crc_changes_removed": 10514,
+        "btf_sizes": {
+          "task_struct": 4800,
+          "sched_entity": 320,
+          "task_group": 768,
+          "cfs_rq": 512,
+          "rq": 4032
+        }
+      },
+      "verification": {
+        "crc_closure": "595/595 modules; 34449 imports; 0 unresolved; 0 missing deps; module_layout 595/595; vermagic 595/595",
+        "btf": "595/595 modules; bpftool -B vmlinux btf dump parse ok",
+        "qemu": [
+          "NTSync probe PASS (NTSYNC_PROBE_RC=0)",
+          "EVDI dual-head drop=0/1 PASS (preconditions_pass=22 other_fail=0)",
+          "A08 with rebuilt zram/zsmalloc PASS (reset 4->0; recompress 2354)",
+          "cgroup v2 cpu.max 0.5 CPU ratio 0.515/0.521, 0.25 CPU ratio 0.263/0.261; nr_throttled 40/41; throttled_usec ~1.93s/3.0s"
+        ],
+        "module_signing": "595/595 unsigned; CONFIG_MODULE_SIG_ALL unset; no private key/authorization; not forged"
+      },
+      "evidence": {
+        "worktree": "/home/gulingguang/git/worktrees/ace6-mainline-20261222/layout/kernel/oneplus/sm8750",
+        "build_root": "/home/gulingguang/git/worktrees/ace6-mainline-20261222/build/final-6e-cfs",
+        "cgroup_test_root": "/home/gulingguang/git/worktrees/ace6-mainline-20261222/build/cfs-cgroup-test",
+        "kernel_branch_docs": [
+          "ace6-mainline/final-candidate-6e-cfs/RESULTS.md",
+          "ace6-mainline/cgroup-test/RESULTS.md"
+        ],
+        "reports": [
+          "chatgpt/ace6-mainline-20261222/REPORT-4.md sha256 cc248cda77328532d1b9eb02e47b4fb2654b6bf343d41ea1c756af4f2f69f81e",
+          "chatgpt/ace6-mainline-20261222/REPORT-5.md sha256 af04213b3264968de684e84f9ae474a6a1fe4e56d4daba6c6661e8c8bca78518"
+        ]
+      },
+      "patch_library": {
+        "existing_ace6_repo_patches_modified": false,
+        "note": "candidate kernel changes remain as commits on the kernel branch; no ace6-repo patch files added/reused; formal patch-registry/central-branch entry pending user decision"
+      },
+      "gates": {
+        "release_allowed": false,
+        "stage_b": "NOT_PASSED",
+        "flash": "NO-GO",
+        "real_device": "not-tested",
+        "droidspaces_cpus_end_to_end": "not-tested",
+        "performance": "not-tested"
+      }
+    }
+  },
+  "blockers": [
+    "registration draft: ace6-repo scripts/build.py and config/feature rules implement 6.6.142 sources only; no 6.6.144/CFS builder wiring exists, so this profile/lock is a traceable record and refuses prepare/build",
+    "kernel branch ai/deepseek/20261222-mainlines is local-only (not pushed); locked commit 958bb7e7... is not fetchable from the HTTPS origin (push/network not authorized)",
+    "source provenance pending: modules e05c031... and devicetrees 2f46fad8... are recorded from the 6e base tree; current ace6-repo 6.6.142 lock uses modules 7d5d39a5.../devicetrees ebb25e35...; confirm authoritative refs",
+    "module signing/trust chain unavailable: 595/595 modules unsigned, CONFIG_MODULE_SIG_ALL unset, no private key/authorization; AVB/rollback open",
+    "real-device 595-module full load, Android/Stage B, DroidSpaces --cpus end-to-end and performance are not tested; release_allowed=false, Stage B NOT_PASSED, flash NO-GO"
+  ],
+  "warnings": [
+    "candidate registration only; not selected by default; existing 9 6.6.142 profiles/locks and main untouched",
+    "config candidate 47b27ef1... is an out-of-tree 6e config, not merged into config_ace6_final.config; config_droidspaces_standard_6.6.fragment is listed only to satisfy the standard-profile inventory contract"
+  ],
+  "build_environment": {
+    "status": "registration-draft",
+    "limitations": [
+      "not build-enabled: current ace6-repo builder targets 6.6.142 sources/config/features; candidate Image+595 modules were built out-of-band from the kernel branch worktree (clang 21.0.0 r563880c, LLD 21.0.0, pahole 1.31, GNU Make 4.4.1) and cannot be reproduced through scripts/build.py against this lock",
+      "kernel source commit is local-only; network fetch not validated and push is not authorized",
+      "modules/devicetrees source refs recorded from the 6e base tree; modules snapshot provenance pending confirmation",
+      "no module signing (595/595 unsigned), no Android/real-device validation, no Stage B; release_allowed=false, flash NO-GO"
+    ]
+  }
+}
